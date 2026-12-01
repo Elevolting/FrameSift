@@ -83,7 +83,7 @@ export interface PickerWindow extends Window {
 export interface AppState {
   roles: Role[];
   gallery: GalleryItem[];
-  directory: Directory | null;
+  directory: Directory | string | null;
   shortcuts: Shortcuts;
   protocol: Protocol;
   configs: Record<Protocol, AIConfig>;

@@ -2,10 +2,11 @@ import { icon } from '../brand/logo';
 import { createVisionClient } from '../core/ai-client';
 import type { VisionTarget } from '../core/ai-client';
 import { fitCrop, fromBox, RATIOS } from '../core/crop-math';
-import { datasetItems, exportDirectory, exportZip } from '../core/exporter';
-import type { Action, Ratio, ReviewRow, ReviewStatus, Role, Source } from '../core/types';
+import { datasetItems, exportDesktopDirectory, exportDirectory, exportZip } from '../core/exporter';
+import type { Action, Ratio, ReviewRow, ReviewStatus, Role } from '../core/types';
 import { createDecoder, measureFrame, previewFrame, selectFrames } from '../core/video';
 import type { FrameStats } from '../core/video';
+import type { SelectedVideo } from './workbench';
 import type { App } from './common';
 import { blobImage, button, clearURLs, clock, element, galleryItem, keyLabel, query, rolePill, run, sectionHeading, selectOptions } from './common';
 
@@ -97,7 +98,7 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
   const zip = control<HTMLButtonElement>('export-zip');
   const gallery = control<HTMLButtonElement>('review-gallery');
   const urls: string[] = [];
-  let source: { file: File; info: Source } | null = null;
+  let source: SelectedVideo | null = null;
   let mode: VisionTarget['mode'] = 'roles';
   let rows: ReviewRow[] = [];
   let selected: string | null = null;
@@ -273,8 +274,9 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
     flow();
     render();
     refresh();
+    const release = current.playback instanceof File ? null : current.playback.retain();
     try {
-      await decoder.open(current.file, signal);
+      await decoder.open(current.playback, signal);
       const samples: FrameStats[] = [];
       const seen = new Set<number>();
       const steps = Math.ceil(current.info.duration / interval);
@@ -332,7 +334,7 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
           const nextRows: ReviewRow[] = [];
           for (const match of result.matches) {
             const crop = fitCrop(fromBox(match.bbox, current.info), current.info, ratio, padding);
-            const item = await galleryItem(media, current.info, locatedAt, crop, match.role, match.label, match.caption);
+            const item = await galleryItem(media, current.playback, current.info, locatedAt, crop, match.role, match.label, match.caption);
             signal.throwIfAborted();
             nextRows.push({ id: item.id, time: locatedAt, status: 'pending', item, confidence: match.confidence, detail: result.summaryReason });
           }
@@ -356,6 +358,7 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
     } finally {
       decoder.close();
       media.remove();
+      if (release) run(app, release);
       controller = null;
       refresh();
     }
@@ -382,7 +385,8 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
       else if (kind === 'zip') await exportZip(items);
       else {
         if (!app.state.directory) throw new Error('请先在「文件」中选择本地保存目录');
-        await exportDirectory(app.state.directory, items);
+        if (typeof app.state.directory === 'string') await exportDesktopDirectory(app.state.directory, items);
+        else await exportDirectory(app.state.directory, items);
       }
       app.notice(`已${kind === 'gallery' ? '存入图库' : '导出'} ${items.length} 张裁剪`, 'ok');
     } finally {
@@ -418,5 +422,5 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
   flow();
   render();
   refresh();
-  return { refresh, shortcut, setSource: (file: File, info: Source) => { source = { file, info }; refresh(); } };
+  return { refresh, shortcut, setSource: (selected: SelectedVideo | null) => { source = selected; refresh(); } };
 }

@@ -1,5 +1,7 @@
 import { icon } from '../brand/logo';
 import type { Storage } from '../core/storage';
+import { cropSourceFrame } from '../core/runtime';
+import type { Playback } from '../core/runtime';
 import type { AppState, GalleryItem, Page, Rect, Role, Source } from '../core/types';
 import { capture, imageBlob } from '../core/video';
 
@@ -104,9 +106,11 @@ export function createDialog(id: string, title: string): HTMLDialogElement {
   return dialog;
 }
 
-export async function galleryItem(video: HTMLVideoElement, source: Source, time: number, rect: Rect,
+export async function galleryItem(video: HTMLVideoElement, playback: Playback, source: Source, time: number, rect: Rect,
   role: Role | null, label: string, caption: string): Promise<GalleryItem> {
-  const png = await imageBlob(capture(video, rect), 'image/png');
+  const png = !(playback instanceof File) && playback.strategy === 'transcode'
+    ? await cropSourceFrame(playback, time, rect)
+    : await imageBlob(capture(video, rect), 'image/png');
   return { id: crypto.randomUUID(), source, time, png, width: rect.width, height: rect.height,
     label, roleId: role?.id ?? null, color: role?.color ?? '#737373', trigger: role?.trigger ?? '', caption, createdAt: Date.now() };
 }

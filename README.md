@@ -1,25 +1,62 @@
-# FrameSift
+<p align="center">
+  <img src="assets/framesift.svg" width="76" height="76" alt="FrameSift Logo" />
+</p>
 
-FrameSift 是用于本地视频逐帧取图、角色定位和训练数据集制作的单文件工作台。用 Chrome 打开 `dist/index.html` 即可使用。视频播放、手动裁剪、图库和导出可以离线运行，启用 AI 时直接请求用户配置的视觉模型服务。
+<h1 align="center">FrameSift</h1>
 
-## 使用
+<p align="center">
+  Local-first AI video frame extraction, multi-character cropping, and dataset studio.<br/>
+  Available as both a standalone Windows desktop app (Tauri 2.0 + FFmpeg) and a single-file offline web app.
+</p>
 
-1. 在「手动取图」打开视频。用左右方向键逐帧移动，空格控制播放。暂停后在画面上拖框，可选择自由裁剪或八种固定比例，另可加入外扩留白。按 `S` 保存当前裁剪。PNG 使用原始解码帧的整数像素区域，保留输出分辨率。
-2. 在「AI 提取 → 角色库」添加角色、参考图、色标和可选训练触发词。每个角色可以添加任意数量的参考图，最少一张。回到手动页可用「AI 定位」查找当前帧中的全部启用角色。
-3. 在「AI 提取」选择角色库或填写目标描述。本地按时间采样，通过颜色变化分段、拉普拉斯方差优选清晰帧，再用 64 位 dHash 去重。可开启 3×3 编号拼图粗扫，再逐帧精裁。队列可按审核状态、角色、置信度和裁剪最小边筛选。方向键切换候选，`A` 接收，`D` 拒绝，`E` 导出 ZIP。
-4. 在「文件」授权保存目录后，可将已接收的候选直接写入本地。ZIP 和目录导出均按角色归类，输出同名 PNG、UTF-8 TXT，可设置最小边长。
-5. 图库随浏览器保存。会话内可直接跳回已打开过的源视频。刷新后跳回源帧时重新选择原视频即可，浏览器无需保存整段视频的副本。
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-## 模型连接
+---
 
-- **OpenAI 兼容**填写 API 基地址，例如 `https://api.openai.com/v1`，也接受以 `/chat/completions` 结尾的完整地址。
-- **Gemini 原生**填写 API 基地址，例如 `https://generativelanguage.googleapis.com/v1beta`，以及支持视觉输入的模型 ID。
-- 两种协议独立保存 API 地址、Key、模型 ID、上传长边和额外提示。使用「测试连接」可确认服务是否接受视觉输入。远端或本机中转需要允许浏览器跨域请求。由 `file:` 启动时，请求的 Origin 通常是 `null`。
-- API Key 由当前浏览器保存在本机，换用浏览器、配置文件或文件路径时应确认原数据是否仍可访问。发起 AI 任务或测试时，相关画面和参考图会上传至配置的模型服务。
+## Highlights
 
-## 开发
+- **Lossless Source-Pixel Cropping** — Scrub frame by frame, draw freeform or locked aspect-ratio boxes (8 presets + margin padding), and export integer-pixel PNGs directly from decoded source frames.
+- **Multi-Character Library & Same-Frame Detection** — Manage unlimited character profiles with 1–N reference images (no three-view restriction), per-character colors, padding, and trigger words persisted in IndexedDB. Detect and switch between multiple characters in a single frame.
+- **Local Zero-Token Pre-Screening + 3×3 Grid Scan** — Combine scene-change sampling, Laplacian sharpness selection, 64-bit dHash deduplication, and optional 3×3 numbered contact-sheet coarse scanning to drastically cut vision API token costs before fine-grained bounding-box cropping.
+- **Dual Extraction Modes** — Extract by character reference library or by pure natural-language target description (zero reference images required).
+- **Dataset-Ready Packaging** — Filter by review status, character/target, confidence, and minimum crop side; review rapidly with keyboard shortcuts (`←/→`, `A`, `D`, `E`); export per-character folders with paired `.png` + UTF-8 `.txt` captions (both direct folder write and ZIP).
+- **Desktop Format Compatibility & Zero CORS (Tauri 2.0 + FFmpeg)** — Automatically probes videos with `ffprobe` and routes through **Direct** (`mp4/webm`), **Lossless Remux** (`mkv/mov/ts/flv` H.264), or **Preview Transcode + Source-File Lossless Crop** (`10-bit HEVC`, `AVI`, `ProRes`, etc.). Routes AI requests through native Rust HTTP to bypass browser CORS limits.
 
-使用 Node.js 22.12+ 与 npm。依赖随项目安装。
+---
+
+## Quick Start
+
+- **Windows Desktop**: Launch `FrameSift.exe` (uses system WebView2 and auto-detects local `ffmpeg` / `ffprobe`).
+- **Offline Single-File Web**: Open `dist/index.html` directly in Chrome/Edge (`file://`). Video playback, manual cropping, gallery, and ZIP/directory export work 100% offline; AI features connect directly to your configured vision model API.
+
+---
+
+## Workflow
+
+1. **Manual Capture** — Open a local video, step frame by frame with `←` / `→`, toggle playback with `Space`, drag to crop (freeform or 8 aspect presets + padding), and press `S` to save. Use **AI Locate** to detect all enabled characters in the current frame.
+2. **Character Library** — Open **AI Extract → Character Library** to create profiles with 1–N reference images, colors, crop hints, and optional dataset trigger prefixes.
+3. **AI Extract & Review** — Choose **Character Library** or **Text Description** mode, configure local pre-screening and optional 3×3 grid scan, and run extraction. Filter candidates and review with `←/→` (navigate), `A` (accept), `D` (reject), and `E` (export ZIP).
+4. **Files & Export** — Choose an output folder in **Files** to write paired `PNG + UTF-8 TXT` files directly into per-character subdirectories with automatic collision avoidance (`(1)`, `(2)`). Desktop mode remembers the selected directory across restarts.
+5. **Gallery** — Browse saved frames filtered by video or character, inspect full previews, and jump back to the exact source frame.
+
+---
+
+## Vision Model Configuration
+
+- **OpenAI-Compatible**: Enter a base URL such as `https://api.openai.com/v1` (or a full `/chat/completions` endpoint), API key, and vision-capable model ID.
+- **Gemini Native**: Enter a base URL such as `https://generativelanguage.googleapis.com/v1beta`, API key, and vision-capable model ID.
+- Both protocols store their own independent settings locally (URL, key, model ID, upload max side, and extra prompt). Use **Test Connection** to verify reachability.
+- Desktop mode sends requests via native Rust HTTP (no CORS restrictions). Standalone browser mode requires the endpoint to allow CORS (note that `file://` sends `Origin: null`).
+
+---
+
+## Development & Build
+
+### Web Single-File Build
+
+Requires **Node.js 22.12+** and **npm**:
 
 ```sh
 npm ci
@@ -27,14 +64,37 @@ npx tsc --noEmit
 npm run build
 ```
 
-构建输出为 `dist/index.html`。开发时可运行 `npm run dev`。浏览器解码能力决定支持的视频容器和编码。本地目录直写使用 Chrome 的 File System Access API，ZIP 导出可独立使用。
+Outputs a standalone offline HTML bundle to `dist/index.html`. Run `npm run dev` for local development.
 
-| 路径 | 职责 |
+### Windows Desktop Build (Tauri 2.0)
+
+Requires the **Rust MSVC toolchain**, **Visual Studio C++ Build Tools**, **WebView2**, and **FFmpeg / FFprobe** (auto-detected from `PATH` or configurable under **Settings → Desktop Decoding Engine**):
+
+```sh
+npm ci
+npm run tauri:dev
+cargo test --manifest-path src-tauri/Cargo.toml
+npm run tauri:build
+```
+
+Outputs `src-tauri/target/release/FrameSift.exe`.
+
+---
+
+## Project Structure
+
+| Path | Responsibility |
 | --- | --- |
-| `src/brand`、`src/styles` | 原创 SVG Logo、内联图标、AA 榜编辑风样式 |
-| `src/core` | 严格类型、持久化、视频解码、裁剪数学、视觉协议和导出 |
-| `src/ui` | 手动取图、角色库、批量审核、图库、文件和设置 |
-| `src/main.ts` | 初始化、导航、提示和全局快捷键 |
-| `vite.config.ts` | 生产单文件打包 |
+| `assets/` | Original vector SVG logo and multi-resolution app icons |
+| `src/brand/`, `src/styles/` | Inline SVG icon set and Swiss editorial design tokens |
+| `src/core/` | Strict types, IndexedDB/localStorage persistence, video decoding, crop math, AI vision client, runtime bridge, and exporter |
+| `src/ui/` | Manual workbench, character library, AI extraction & review, gallery, files, and settings views |
+| `src/main.ts` | App bootstrap, navigation, notifications, and scoped keyboard shortcuts |
+| `src-tauri/` | Tauri 2.0 desktop shell, FFmpeg/FFprobe 3-tier pipeline, native HTTP client, and native filesystem export |
+| `vite.config.ts` | Single-file production bundler configuration |
 
-FrameSift 源码采用 MIT 许可证。单文件附带所打包第三方库的许可声明。
+---
+
+## License
+
+MIT License. See [LICENSE](LICENSE) for details.

@@ -1,4 +1,5 @@
 import { icon } from '../brand/logo';
+import { chooseDesktopDirectory, desktop, saveDesktopDirectory } from '../core/runtime';
 import type { PickerWindow } from '../core/types';
 import type { App } from './common';
 import { query, run, sectionHeading } from './common';
@@ -14,11 +15,12 @@ export function files(root: HTMLElement, app: App) {
         <div class="row wrap"><button class="btn plum" type="button" id="choose-folder">${icon('folder')}选择目录</button>
           <button class="btn" type="button" id="reauthorize-folder">重新授权</button>
           <button class="btn" type="button" id="reset-folder">重置</button></div>
-        <p class="muted">在 AI 提取页选择「写入目录」，已接收的裁剪会按角色写入子目录。每张 PNG 附同名 TXT，重名时追加编号。</p>
+        <p class="muted">${desktop ? '手动保存和 AI 提取页的「写入目录」会按角色写入子目录。' : '在 AI 提取页选择「写入目录」，已接收的裁剪会按角色写入子目录。'}每张 PNG 附同名 TXT，重名时追加编号。</p>
       </div>
     </section>`;
   const choose = query<HTMLButtonElement>(root, '#choose-folder');
   const grant = query<HTMLButtonElement>(root, '#reauthorize-folder');
+  grant.hidden = desktop;
   const reset = query<HTMLButtonElement>(root, '#reset-folder');
   const status = query(root, '#folder-status');
   const picker = window as PickerWindow;
@@ -28,15 +30,17 @@ export function files(root: HTMLElement, app: App) {
   async function refresh(): Promise<void> {
     const expected = ++check;
     const selected = app.state.directory;
-    query(root, '#folder-name').textContent = selected?.name ?? '尚未选择目录';
-    choose.disabled = !picker.showDirectoryPicker || operation;
+    query(root, '#folder-name').textContent = typeof selected === 'string' ? selected : selected?.name ?? '尚未选择目录';
+    choose.disabled = (!desktop && !picker.showDirectoryPicker) || operation;
     reset.disabled = !selected || operation;
     grant.disabled = !selected || operation;
-    if (!picker.showDirectoryPicker) {
+    if (desktop) {
+      status.textContent = selected ? '已记住本地路径' : '请选择输出目录';
+    } else if (!picker.showDirectoryPicker) {
       status.textContent = '当前浏览器不提供本地目录写入，可使用 ZIP 导出。';
     } else if (!selected) {
       status.textContent = '未授权';
-    } else {
+    } else if (typeof selected !== 'string') {
       status.textContent = '正在检查写入权限…';
       const permission = await selected.queryPermission({ mode: 'readwrite' });
       if (expected !== check) return;
@@ -46,9 +50,18 @@ export function files(root: HTMLElement, app: App) {
   }
 
   async function chooseFolder(): Promise<void> {
-    if (!picker.showDirectoryPicker || operation) return;
+    if (operation) return;
     operation = true;
     try {
+      if (desktop) {
+        const directory = await chooseDesktopDirectory('选择数据集输出目录');
+        if (directory !== null) {
+          saveDesktopDirectory(directory);
+          app.state.directory = directory;
+        }
+        return;
+      }
+      if (!picker.showDirectoryPicker) throw new Error('当前浏览器不提供本地目录写入');
       const directory = await picker.showDirectoryPicker({ id: 'framesift-dataset', mode: 'readwrite' });
       await app.storage.putDirectory(directory);
       app.state.directory = directory;
@@ -64,7 +77,7 @@ export function files(root: HTMLElement, app: App) {
   choose.onclick = () => run(app, chooseFolder);
   grant.onclick = () => run(app, async () => {
     const directory = app.state.directory;
-    if (!directory || operation) return;
+    if (!directory || typeof directory === 'string' || operation) return;
     operation = true;
     try {
       const permission = await directory.requestPermission({ mode: 'readwrite' });
@@ -78,7 +91,8 @@ export function files(root: HTMLElement, app: App) {
     if (operation) return;
     operation = true;
     try {
-      await app.storage.resetDirectory();
+      if (desktop) saveDesktopDirectory(null);
+      else await app.storage.resetDirectory();
       app.state.directory = null;
       app.notice('已重置保存目录', 'ok');
     } finally {

@@ -2,8 +2,10 @@ import './styles/tokens.css';
 import './styles/layout.css';
 import './styles/components.css';
 import { brandLogo, installFavicon } from './brand/logo';
+import { desktop, readDesktopDirectory } from './core/runtime';
+import type { VideoInput } from './core/runtime';
 import { ACTION_IDS, ACTIONS, createStorage, readConfig, readProtocol, readShortcuts } from './core/storage';
-import type { AppState, Page, Source } from './core/types';
+import type { AppState, Page } from './core/types';
 import { element, errorText, query } from './ui/common';
 import type { App } from './ui/common';
 import { extract } from './ui/extract';
@@ -33,10 +35,11 @@ async function start(root: HTMLElement): Promise<void> {
     <div class="notifications" id="notifications" aria-live="polite"></div>`;
   const startup = query(root, '#startup');
   const storage = await createStorage();
-  const [roles, items, directory] = await Promise.all([storage.getRoles(), storage.getGallery(), storage.getDirectory()]);
+  const [roles, items, directory] = await Promise.all([storage.getRoles(), storage.getGallery(),
+    desktop ? readDesktopDirectory() : storage.getDirectory()]);
   const state: AppState = { roles, gallery: items, directory: directory ?? null, protocol: readProtocol(), shortcuts: readShortcuts(),
     configs: { openai: readConfig('openai'), gemini: readConfig('gemini') } };
-  const sources = new Map<string, File>();
+  const sources = new Map<string, VideoInput>();
   let current: Page = 'workbench';
   const page = (id: Page): HTMLElement => query(root, '#page-' + id);
   const nav = (id: Page): HTMLButtonElement => query(root, '#nav-' + id);
@@ -93,15 +96,15 @@ async function start(root: HTMLElement): Promise<void> {
       if (file) await bench.load(file, time);
       else {
         notice(`请选择原视频「${source.name}」以返回对应帧。`, 'info');
-        bench.chooseSource({ source, time });
+        await bench.chooseSource({ source, time });
       }
     },
   };
 
   const rolesDialog = roleLibrary(app);
-  const bench = workbench(page('workbench'), app, (file: File, source: Source) => {
-    sources.set(source.id, file);
-    batch.setSource(file, source);
+  const bench = workbench(page('workbench'), app, selected => {
+    if (selected) sources.set(selected.info.id, selected.input);
+    batch.setSource(selected);
   });
   const batch = extract(page('extract'), app, rolesDialog);
   const images = gallery(page('gallery'), app);
