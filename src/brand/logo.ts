@@ -1,5 +1,5 @@
-const mark = '<path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6" fill="none" stroke="#fff" stroke-width="2.2"/><path fill="#8842FD" d="M12 6.6 17.4 12 12 17.4 6.6 12Z"/>';
-export const brandLogo = `<svg viewBox="0 0 24 24" aria-hidden="true">${mark}</svg>`;
+const mark = '<path d="M12 24V12h12M40 12h12v12M12 40v12h12M52 40v12H40" fill="none" stroke="#FFFFFF" stroke-width="5.2" stroke-linecap="square" stroke-linejoin="miter"/><path fill="#8842FD" d="M32 18 43 32 32 46 21 32Z"/><path fill="#000000" d="M32 20 34.7 29.5 42 32 34.7 34.5 32 44 29.3 34.5 22 32 29.3 29.5Z"/>';
+export const brandLogo = `<svg viewBox="0 0 64 64" aria-hidden="true">${mark}</svg>`;
 
 const icons = {
   upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/>',
@@ -27,9 +27,10 @@ export function icon(name: keyof typeof icons): string {
 }
 
 export function installFavicon(): void {
-  const link = document.createElement('link');
+  const existing = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  const link = existing ?? document.createElement('link');
   link.rel = 'icon';
   link.type = 'image/svg+xml';
-  link.href = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5"/>${mark}</svg>`);
-  document.head.append(link);
+  link.href = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="15" fill="#000000"/>${mark}</svg>`);
+  if (!existing) document.head.append(link);
 }
