@@ -1,10 +1,11 @@
 import { clamp, fullFrame } from './crop-math';
+import type { Playback, VideoInput } from './runtime';
 import type { Rect, Size, Source } from './types';
 
 const EPSILON = 0.0002;
 
-export function sourceId(file: File): string {
-  return JSON.stringify([file.name, file.size, file.lastModified]);
+export function sourceId(input: VideoInput): string {
+  return JSON.stringify(input instanceof File ? [input.name, input.size, input.lastModified] : ['desktop', input.path]);
 }
 
 export function canvasOf(width: number, height: number): HTMLCanvasElement {
@@ -122,29 +123,36 @@ export function createDecoder(video: HTMLVideoElement) {
     observer = null;
     video.pause();
     video.removeAttribute('src');
+    video.removeAttribute('crossorigin');
     video.load();
     if (url) URL.revokeObjectURL(url);
     url = null;
     time = null;
   }
 
-  async function open(file: File, signal: AbortSignal): Promise<Source> {
+  async function open(input: Playback, signal: AbortSignal): Promise<Source> {
     close();
-    url = URL.createObjectURL(file);
+    const name = input instanceof File ? input.name : input.originalPath.split(/[/\\]/).at(-1) ?? input.originalPath;
+    const source = input instanceof File ? input : { path: input.originalPath };
+    url = input instanceof File ? URL.createObjectURL(input) : null;
+    if (!(input instanceof File)) video.crossOrigin = 'anonymous';
+    const playbackURL = input instanceof File ? url ?? '' : input.url;
     const linked = AbortSignal.any([signal, AbortSignal.timeout(8500)]);
     const presented = frameTime(video, linked);
-    const loaded = waitForMedia(video, 'loadeddata', () => { video.src = url ?? ''; video.load(); }, linked);
+    const loaded = waitForMedia(video, 'loadeddata', () => { video.src = playbackURL; video.load(); }, linked);
     try {
       [time] = await Promise.all([presented, loaded]);
       if (video.videoWidth < 1 || video.videoHeight < 1 || !Number.isFinite(video.duration) || video.duration <= 0) {
-        throw new Error(`无法读取视频尺寸或时长（${file.name}）`);
+        throw new Error(`无法读取视频尺寸或时长（${name}）`);
       }
     } catch (error) {
       close();
       throw error;
     }
     observe();
-    return { id: sourceId(file), name: file.name, width: video.videoWidth, height: video.videoHeight, duration: video.duration };
+    const nativeSize = !(input instanceof File) && input.strategy === 'transcode' ? input : null;
+    return { id: sourceId(source), name, width: nativeSize?.width ?? video.videoWidth,
+      height: nativeSize?.height ?? video.videoHeight, duration: video.duration };
   }
 
   async function seek(target: number, signal: AbortSignal): Promise<number> {

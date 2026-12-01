@@ -1,4 +1,5 @@
 import { probeVision } from '../core/ai-client';
+import { chooseDesktopDirectory, desktop, detectFfmpeg, readFfmpegDirectory, saveFfmpegDirectory } from '../core/runtime';
 import { ACTION_IDS, ACTIONS, DEFAULT_SHORTCUTS, PROTOCOLS, saveConfig, saveProtocol, saveShortcuts } from '../core/storage';
 import type { Action, AIConfig, Protocol } from '../core/types';
 import type { App } from './common';
@@ -33,6 +34,18 @@ export function settings(root: HTMLElement, app: App) {
           <thead><tr><th>操作</th><th>页面</th><th>按键</th></tr></thead><tbody id="shortcut-table"></tbody></table></div>
         <footer class="panel-foot"><p class="muted" id="shortcut-state" role="status">点击按键开始录入。相同页面内的快捷键不能重复。</p></footer>
       </section>
+      ${desktop ? `
+      <section class="panel">
+        <header class="panel-head"><h2>桌面解码引擎（FFmpeg）</h2></header>
+        <form class="panel-body stack" id="ffmpeg-form">
+          <label class="field">FFmpeg 目录<input id="ffmpeg-directory" placeholder="留空时自动查找 FFmpeg 与 FFprobe"></label>
+          <div class="row wrap">
+            <button type="button" class="btn" id="ffmpeg-choose">选择目录</button>
+            <button type="submit" class="btn plum" id="ffmpeg-detect">重新检测</button>
+          </div>
+          <p class="muted" id="ffmpeg-result" role="status"></p>
+        </form>
+      </section>` : ''}
     </div>`;
   const control = <K extends HTMLElement>(id: string): K => query<K>(root, '#' + id);
   const form = control<HTMLFormElement>('ai-form');
@@ -172,7 +185,53 @@ export function settings(root: HTMLElement, app: App) {
     shortcutStatus.textContent = '已恢复默认快捷键。';
   };
 
+  let refreshEngine: (() => void) | null = null;
+  if (desktop) {
+    const engineForm = control<HTMLFormElement>('ffmpeg-form');
+    const directory = control<HTMLInputElement>('ffmpeg-directory');
+    const choose = control<HTMLButtonElement>('ffmpeg-choose');
+    const detect = control<HTMLButtonElement>('ffmpeg-detect');
+    const engineResult = control('ffmpeg-result');
+    directory.value = readFfmpegDirectory();
+    let checked = false;
+    async function checkEngine(path: string): Promise<void> {
+      choose.disabled = detect.disabled = directory.disabled = true;
+      engineResult.className = 'muted';
+      engineResult.textContent = '正在探测 FFmpeg 与 FFprobe…';
+      try {
+        const result = await detectFfmpeg(path);
+        checked = true;
+        engineResult.className = result.available ? 'muted' : 'error-text';
+        engineResult.textContent = result.available
+          ? `已就绪 · FFmpeg ${result.version} · ${result.ffmpegPath}`
+          : result.detail;
+      } catch (error) {
+        engineResult.className = 'error-text';
+        engineResult.textContent = String(error);
+        throw error;
+      } finally {
+        choose.disabled = detect.disabled = directory.disabled = false;
+      }
+    }
+    engineForm.onsubmit = event => {
+      event.preventDefault();
+      run(app, async () => {
+        saveFfmpegDirectory(directory.value);
+        await checkEngine(directory.value);
+      });
+    };
+    choose.onclick = () => run(app, async () => {
+      const path = await chooseDesktopDirectory('选择 FFmpeg 目录');
+      if (path === null) return;
+      directory.value = path;
+      saveFfmpegDirectory(path);
+      await checkEngine(path);
+    });
+    refreshEngine = () => {
+      if (!checked && !detect.disabled) run(app, () => checkEngine(directory.value));
+    };
+  }
   renderProtocol();
   renderKeys(null);
-  return () => { editing = null; renderKeys(null); };
+  return () => { editing = null; renderKeys(null); refreshEngine?.(); };
 }

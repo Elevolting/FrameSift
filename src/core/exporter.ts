@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { writeDesktopPair } from './runtime';
 import type { Directory, GalleryItem } from './types';
 
 export function normalizeCaption(trigger: string, caption: string): string {
@@ -9,7 +10,7 @@ export function normalizeCaption(trigger: string, caption: string): string {
 
 function cleanName(value: string): string {
   const clean = value.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim().replace(/[. ]+$/, '').slice(0, 74).replace(/[. ]+$/, '');
-  return !clean || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(clean) ? '_' + (clean || '未分类') : clean;
+  return !clean || /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?: *\.|$)/i.test(clean) ? '_' + (clean || '未分类') : clean;
 }
 
 export function datasetItems(items: readonly GalleryItem[], minSide: number): GalleryItem[] {
@@ -132,6 +133,18 @@ export async function exportDirectory(root: Directory, items: readonly GalleryIt
     }
   };
   await navigator.locks.request('framesift-directory-export', write);
+}
+
+export async function exportDesktopDirectory(directory: string, items: readonly GalleryItem[]): Promise<void> {
+  let written = 0;
+  for (const { path: role, stem, item } of organize(items)) {
+    try {
+      await writeDesktopPair({ directory, role, stem, caption: normalizeCaption(item.trigger, item.caption) }, item.png);
+      written++;
+    } catch (error) {
+      throw new Error(`已写入 ${written} 对文件，写入 ${role}/${stem} 失败：${String(error)}`, { cause: error });
+    }
+  }
 }
 
 export function savePNG(item: GalleryItem): void {

@@ -1,13 +1,28 @@
 import { icon } from '../brand/logo';
 import { createVisionClient } from '../core/ai-client';
 import { clamp, dragRect, fitCrop, fromBox, fullFrame, RATIOS } from '../core/crop-math';
-import { savePNG } from '../core/exporter';
+import { exportDesktopDirectory, savePNG } from '../core/exporter';
+import { chooseDesktopVideo, desktop, prepareDesktopVideo, watchDesktopDrop } from '../core/runtime';
+import type { Playback, VideoInput } from '../core/runtime';
 import type { Action, Match, Point, Ratio, Rect, Source } from '../core/types';
 import { createDecoder, previewFrame, sourceId } from '../core/video';
 import type { App } from './common';
 import { button, clock, element, galleryItem, keyLabel, query, rolePill, run, sectionHeading } from './common';
 
-export function workbench(root: HTMLElement, app: App, onSource: (file: File, source: Source) => void) {
+export interface SelectedVideo {
+  input: VideoInput;
+  playback: Playback;
+  info: Source;
+}
+
+const STRATEGY_LABEL: Readonly<Record<Exclude<Playback, File>['strategy'], string>> = {
+  direct: '原生直通', remux: '无损换壳', transcode: '兼容预览 · 原片裁剪',
+};
+const STRATEGY_PROGRESS: typeof STRATEGY_LABEL = {
+  direct: '正在打开原片…', remux: '正在无损换壳…', transcode: '正在生成兼容预览…',
+};
+
+export function workbench(root: HTMLElement, app: App, onSource: (selected: SelectedVideo | null) => void) {
   root.innerHTML = `
     ${sectionHeading('手动取图', '逐帧查看本地视频，裁剪源画面并保存为 PNG。')}
     <div class="bench-grid" id="bench-grid">
@@ -91,6 +106,7 @@ export function workbench(root: HTMLElement, app: App, onSource: (file: File, so
   const toggle = query<HTMLButtonElement>(root, '#drawer-toggle');
   const decoder = createDecoder(video);
   let source: Source | null = null;
+  let playback: Playback | null = null;
   let ratio: Ratio = 'free';
   let manual: Rect | null = null;
   let matches: Match[] = [];
@@ -136,6 +152,7 @@ export function workbench(root: HTMLElement, app: App, onSource: (file: File, so
     saveMatches.disabled = !loaded || !matches.length || seeking || writing || scan !== null;
     cancel.hidden = scan === null;
     choose.disabled = seeking || scan !== null || writing;
+    if (desktop) choose.innerHTML = icon('upload') + (loaded ? '更换文件' : '打开视频');
     query(root, '#enabled-role-count').textContent = `${app.state.roles.filter(role => role.enabled).length} 个启用`;
     query(root, '#padding-value').textContent = pad.value + '%';
     const crop = selection();
@@ -182,32 +199,59 @@ export function workbench(root: HTMLElement, app: App, onSource: (file: File, so
     status.textContent = '使用启用角色在当前帧查找边界框。';
   }
 
-  async function load(file: File, time: number | null): Promise<void> {
+  async function release(prior: Playback | null): Promise<void> {
+    if (!prior || prior instanceof File) return;
+    try {
+      await prior.release();
+    } catch (error) {
+      app.notice(String(error), 'error');
+    }
+  }
+
+  async function load(input: VideoInput, time: number | null): Promise<void> {
     if (seeking || scan || writing) throw new Error('请等待当前帧操作结束');
+    const prior = playback;
+    const videoName = query(root, '#video-name');
+    const dimensions = query(root, '#video-dimensions');
     seeking = true;
     clearSelection();
     source = null;
-    query(root, '#video-name').textContent = '正在读取视频…';
-    query(root, '#video-dimensions').textContent = '—';
+    playback = null;
+    videoName.textContent = input instanceof File ? '正在读取视频…' : '正在探测视频并准备预览…';
+    dimensions.textContent = '—';
     refresh();
     frame.hidden = false;
     empty.hidden = true;
     try {
-      source = await decoder.open(file, new AbortController().signal);
+      if (!(input instanceof File)) {
+        decoder.close();
+        onSource(null);
+        await release(prior);
+      }
+      playback = input instanceof File ? input : await prepareDesktopVideo(input.path, strategy => {
+        videoName.textContent = STRATEGY_PROGRESS[strategy];
+      });
+      if (!(playback instanceof File)) videoName.textContent = `${STRATEGY_LABEL[playback.strategy]} · 正在打开…`;
+      source = await decoder.open(playback, new AbortController().signal);
       frame.style.setProperty('--aspect', String(source.width / source.height));
-      query(root, '#video-name').textContent = source.name;
-      query(root, '#video-dimensions').textContent = `${source.width} × ${source.height}`;
+      video.style.width = video.videoWidth === source.width ? '' : `${100 * video.videoWidth / source.width}%`;
+      video.style.height = video.videoHeight === source.height ? '' : `${100 * video.videoHeight / source.height}%`;
+      frame.style.overflow = video.style.width || video.style.height ? 'hidden' : '';
+      videoName.textContent = source.name;
+      dimensions.textContent = `${source.width} × ${source.height}${playback instanceof File ? '' : ' · ' + STRATEGY_LABEL[playback.strategy]}`;
       query(root, '#video-total').textContent = '/ ' + clock(source.duration);
       slider.max = String(source.duration);
       if (time !== null) await decoder.seek(time + 0.0002, new AbortController().signal);
-      onSource(file, source);
+      onSource({ input, playback, info: source });
       timing();
     } catch (error) {
       source = null;
       decoder.close();
+      await release(playback);
+      playback = null;
       frame.hidden = true;
       empty.hidden = false;
-      query(root, '#video-name').textContent = '未载入视频';
+      videoName.textContent = '未载入视频';
       query(root, '#video-time').textContent = clock(0);
       query(root, '#video-total').textContent = '/ ' + clock(0);
       throw error;
@@ -271,19 +315,26 @@ export function workbench(root: HTMLElement, app: App, onSource: (file: File, so
 
   async function saveItems(picked: readonly Match[], crop: Rect | null): Promise<void> {
     const current = source;
-    if (!current || writing || seeking || scan) return;
+    const media = playback;
+    if (!current || !media || writing || seeking || scan) return;
     video.pause();
     writing = true;
     refresh();
     try {
       const time = decoder.time();
       const items = picked.length
-        ? await Promise.all(picked.map(match => galleryItem(video, current, time,
+        ? await Promise.all(picked.map(match => galleryItem(video, media, current, time,
           fitCrop(fromBox(match.bbox, current), current, ratio, pad.valueAsNumber / 100), match.role, match.label, match.caption)))
-        : [await galleryItem(video, current, time, crop ?? fullFrame(current), null, '手动裁剪', '')];
+        : [await galleryItem(video, media, current, time, crop ?? fullFrame(current), null, '手动裁剪', '')];
       await app.saveGallery(items);
-      if (items.length === 1) savePNG(items[0]!);
-      app.notice(`已保存 ${items.length} 张 PNG 到图库${items.length > 1 ? '，可在图库批量导出' : ''}`, 'ok');
+      const directory = app.state.directory;
+      if (typeof directory === 'string') {
+        await exportDesktopDirectory(directory, items);
+        app.notice(`已存入图库，并写入 ${items.length} 对 PNG + TXT`, 'ok');
+      } else {
+        if (items.length === 1) savePNG(items[0]!);
+        app.notice(`已保存 ${items.length} 张 PNG 到图库${items.length > 1 ? '，可在图库批量导出' : ''}`, 'ok');
+      }
     } finally {
       writing = false;
       refresh();
@@ -321,23 +372,31 @@ export function workbench(root: HTMLElement, app: App, onSource: (file: File, so
     ratioButtons.append(chip);
   }
 
-  function chooseSource(request: { source: Source; time: number } | null): void {
+  async function chooseSource(request: { source: Source; time: number } | null): Promise<void> {
+    if (desktop) {
+      const input = await chooseDesktopVideo();
+      if (input) await openSelected(input, request);
+      return;
+    }
     pendingSource = request;
     input.value = '';
     input.click();
   }
 
-  choose.onclick = () => chooseSource(null);
+  function openSelected(input: VideoInput, request: { source: Source; time: number } | null): Promise<void> {
+    if (request && request.source.id !== sourceId(input)) {
+      throw new Error(`请选择原文件 ${request.source.name}，所选文件的标识与图库记录不一致`);
+    }
+    return load(input, request?.time ?? null);
+  }
+
+  choose.onclick = () => run(app, () => chooseSource(null));
   input.onchange = () => {
     const file = input.files?.[0];
     if (!file) return;
     const request = pendingSource;
     pendingSource = null;
-    if (request && request.source.id !== sourceId(file)) {
-      app.notice(`请选择原文件 ${request.source.name}，所选文件的名称、大小或修改时间不一致`, 'error');
-      return;
-    }
-    run(app, () => load(file, request?.time ?? null));
+    run(app, () => openSelected(file, request));
   };
   stage.ondragover = event => { event.preventDefault(); stage.dataset.dragging = 'true'; };
   stage.ondragleave = event => { if (!stage.contains(event.relatedTarget as Node | null)) delete stage.dataset.dragging; };
@@ -345,8 +404,9 @@ export function workbench(root: HTMLElement, app: App, onSource: (file: File, so
     event.preventDefault();
     delete stage.dataset.dragging;
     const file = event.dataTransfer?.files[0];
-    if (file) run(app, () => load(file, null));
+    if (file && !desktop) run(app, () => load(file, null));
   };
+  if (desktop) run(app, async () => { await watchDesktopDrop(stage, input => run(app, () => load(input, null))); });
   slider.onchange = () => run(app, () => move(slider.valueAsNumber, 1));
   slider.oninput = () => {
     query(root, '#video-time').textContent = clock(slider.valueAsNumber);

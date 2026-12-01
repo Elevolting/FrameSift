@@ -1,3 +1,4 @@
+import { desktop, postDesktop } from './runtime';
 import { canvasOf, contextOf, resizeImage } from './video';
 import type { AIConfig, Box, Json, JsonObject, Match, Protocol, Role, VisionResult } from './types';
 
@@ -177,21 +178,27 @@ async function requestText(request: VisionRequest, prompt: string, images: reado
 
   for (const attempt of [1, 2, 3]) {
     signal.throwIfAborted();
-    const attemptSignal = AbortSignal.any([signal, AbortSignal.timeout(65000)]);
-    const response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload), redirect: 'follow', signal: attemptSignal })
-      .catch((error: Error) => {
+    const content = JSON.stringify(payload);
+    const response = desktop
+      ? await postDesktop(endpoint.href, headers, content, 65000, signal).catch((error: Error) => {
         signal.throwIfAborted();
-        throw new Error(`无法访问 POST ${endpoint.href}（model=${config.model}）。请检查服务、CORS 与网络：${error.message}`, { cause: error });
-      });
-    const body = await response.text();
-    if (response.ok) return readText(protocol, body);
+        throw new Error(`桌面请求 POST ${endpoint.href}（model=${config.model}）失败：${error.message}`, { cause: error });
+      })
+      : await fetch(endpoint, { method: 'POST', headers, body: content, redirect: 'follow',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]) })
+        .catch((error: Error) => {
+          signal.throwIfAborted();
+          throw new Error(`无法访问 POST ${endpoint.href}（model=${config.model}）。请检查服务、CORS 与网络：${error.message}`, { cause: error });
+        })
+        .then(async response => ({ status: response.status, body: await response.text(), retryAfter: response.headers.get('Retry-After') }));
+    const { body, status, retryAfter } = response;
+    if (status >= 200 && status < 300) return readText(protocol, body);
     const safeBody = config.key ? body.replaceAll(config.key, '[已隐藏]') : body;
-    const error = new VisionHTTPError(response.status, endpoint.href, config.model, safeBody);
-    if (attempt === 3 || (response.status !== 429 && response.status < 500)) throw error;
-    const retryAfter = response.headers.get('Retry-After');
+    const error = new VisionHTTPError(status, endpoint.href, config.model, safeBody);
+    if (attempt === 3 || (status !== 429 && status < 500)) throw error;
     const waitMs = retryAfter === null ? 300 * 2 ** (attempt - 1)
       : Math.min(15000, Math.max(0, /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now()) || 300);
-    console.warn('FrameSift vision retry', { protocol, endpoint: endpoint.href, model: config.model, attempt, status: response.status, waitMs });
+    console.warn('FrameSift vision retry', { protocol, endpoint: endpoint.href, model: config.model, attempt, status, waitMs });
     await wait(waitMs, signal);
   }
   throw new Error('视觉请求重试次数配置无效');
