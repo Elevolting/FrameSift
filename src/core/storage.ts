@@ -1,0 +1,124 @@
+import type { Action, AIConfig, Directory, GalleryItem, Json, JsonObject, Protocol, Role, Shortcuts } from './types';
+
+const PREFIX = 'framesift.';
+const DB_NAME = 'FrameSift';
+export const DEFAULT_SHORTCUTS: Readonly<Shortcuts> = {
+  play: 'Space', previousFrame: 'ArrowLeft', nextFrame: 'ArrowRight', save: 'KeyS',
+  previousReview: 'ArrowLeft', nextReview: 'ArrowRight', accept: 'KeyA', reject: 'KeyD', export: 'KeyE',
+};
+
+export const ACTIONS: Record<Action, { label: string; scope: '手动取图' | 'AI 提取' }> = {
+  play: { label: '播放 / 暂停', scope: '手动取图' },
+  previousFrame: { label: '上一帧', scope: '手动取图' },
+  nextFrame: { label: '下一帧', scope: '手动取图' },
+  save: { label: '保存当前帧 / 裁剪', scope: '手动取图' },
+  previousReview: { label: '上一条候选', scope: 'AI 提取' },
+  nextReview: { label: '下一条候选', scope: 'AI 提取' },
+  accept: { label: '接收候选', scope: 'AI 提取' },
+  reject: { label: '拒绝候选', scope: 'AI 提取' },
+  export: { label: '导出已接收候选', scope: 'AI 提取' },
+};
+
+export const ACTION_IDS = Object.keys(ACTIONS) as Action[];
+export const PROTOCOLS: readonly Protocol[] = ['openai', 'gemini'];
+const CONFIG_DEFAULTS: Record<Protocol, AIConfig> = {
+  openai: { baseUrl: 'https://api.openai.com/v1', key: '', model: '', uploadSide: 960, extraPrompt: '' },
+  gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta', key: '', model: '', uploadSide: 960, extraPrompt: '' },
+};
+
+function readObject(key: string): JsonObject | null {
+  const data = localStorage.getItem(PREFIX + key);
+  if (data === null) return null;
+  const value: Json = JSON.parse(data);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError(`本地设置 ${key} 必须为 JSON 对象`);
+  }
+  return value;
+}
+
+export function readConfig(protocol: Protocol): AIConfig {
+  const data = readObject(`ai.${protocol}`);
+  if (!data) return { ...CONFIG_DEFAULTS[protocol] };
+  const { baseUrl, key, model, uploadSide, extraPrompt } = data;
+  if ([baseUrl, key, model, extraPrompt].some(value => typeof value !== 'string')
+    || typeof uploadSide !== 'number' || !Number.isInteger(uploadSide) || uploadSide < 256 || uploadSide > 2048) {
+    throw new TypeError(`${protocol} 本地配置字段无效，请检查 FrameSift 浏览器存储`);
+  }
+  return { baseUrl: String(baseUrl), key: String(key), model: String(model), uploadSide, extraPrompt: String(extraPrompt) };
+}
+
+export function saveConfig(protocol: Protocol, config: AIConfig): void {
+  localStorage.setItem(PREFIX + 'ai.' + protocol, JSON.stringify(config));
+}
+
+export function readProtocol(): Protocol {
+  return localStorage.getItem(PREFIX + 'protocol') === 'gemini' ? 'gemini' : 'openai';
+}
+
+export function saveProtocol(protocol: Protocol): void {
+  localStorage.setItem(PREFIX + 'protocol', protocol);
+}
+
+export function readShortcuts(): Shortcuts {
+  const data = readObject('shortcuts');
+  return Object.fromEntries(ACTION_IDS.map(action => {
+    const code = data?.[action];
+    return [action, typeof code === 'string' ? code : DEFAULT_SHORTCUTS[action]];
+  })) as Shortcuts;
+}
+
+export function saveShortcuts(shortcuts: Shortcuts): void {
+  localStorage.setItem(PREFIX + 'shortcuts', JSON.stringify(shortcuts));
+}
+
+function openDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      db.createObjectStore('roles', { keyPath: 'id' });
+      db.createObjectStore('gallery', { keyPath: 'id' });
+      db.createObjectStore('files');
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error('无法打开 FrameSift 数据库'));
+    request.onblocked = () => reject(new Error('FrameSift 数据库被其他窗口占用，请关闭其他窗口后刷新'));
+  });
+}
+
+export async function createStorage() {
+  const db = await openDatabase();
+
+  function transact<T>(name: string, mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(name, mode);
+      const request = run(transaction.objectStore(name));
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error ?? request.error ?? new Error(`数据库事务已中止（${name}）`));
+    });
+  }
+
+  function writeGallery(items: readonly GalleryItem[]): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction('gallery', 'readwrite');
+      const store = transaction.objectStore('gallery');
+      for (const item of items) store.put(item);
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error ?? new Error('图库写入事务已中止'));
+    });
+  }
+
+  return {
+    getRoles: () => transact<Role[]>('roles', 'readonly', store => store.getAll()),
+    putRole: (role: Role) => transact('roles', 'readwrite', store => store.put(role)),
+    deleteRole: (id: string) => transact('roles', 'readwrite', store => store.delete(id)),
+    getGallery: () => transact<GalleryItem[]>('gallery', 'readonly', store => store.getAll()),
+    writeGallery,
+    deleteGallery: (id: string) => transact('gallery', 'readwrite', store => store.delete(id)),
+    getDirectory: () => transact<Directory | undefined>('files', 'readonly', store => store.get('directory')),
+    putDirectory: (directory: Directory) => transact('files', 'readwrite', store => store.put(directory, 'directory')),
+    resetDirectory: () => transact('files', 'readwrite', store => store.delete('directory')),
+  };
+}
+
+export type Storage = Awaited<ReturnType<typeof createStorage>>;

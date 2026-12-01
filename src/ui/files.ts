@@ -1,0 +1,90 @@
+import { icon } from '../brand/logo';
+import type { PickerWindow } from '../core/types';
+import type { App } from './common';
+import { query, run, sectionHeading } from './common';
+
+export function files(root: HTMLElement, app: App) {
+  root.innerHTML = `
+    ${sectionHeading('文件', '选择本机数据集的写入位置。')}
+    <section class="panel narrow-panel">
+      <header class="panel-head"><h2>本地保存目录</h2>${icon('folder')}</header>
+      <div class="panel-body stack">
+        <div class="directory-card"><div class="empty-icon">${icon('folder')}</div>
+          <div class="stack small"><strong id="folder-name">尚未选择目录</strong><span class="muted" id="folder-status"></span></div></div>
+        <div class="row wrap"><button class="btn plum" type="button" id="choose-folder">${icon('folder')}选择目录</button>
+          <button class="btn" type="button" id="reauthorize-folder">重新授权</button>
+          <button class="btn" type="button" id="reset-folder">重置</button></div>
+        <p class="muted">在 AI 提取页选择「写入目录」，已接收的裁剪会按角色写入子目录。每张 PNG 附同名 TXT，重名时追加编号。</p>
+      </div>
+    </section>`;
+  const choose = query<HTMLButtonElement>(root, '#choose-folder');
+  const grant = query<HTMLButtonElement>(root, '#reauthorize-folder');
+  const reset = query<HTMLButtonElement>(root, '#reset-folder');
+  const status = query(root, '#folder-status');
+  const picker = window as PickerWindow;
+  let operation = false;
+  let check = 0;
+
+  async function refresh(): Promise<void> {
+    const expected = ++check;
+    const selected = app.state.directory;
+    query(root, '#folder-name').textContent = selected?.name ?? '尚未选择目录';
+    choose.disabled = !picker.showDirectoryPicker || operation;
+    reset.disabled = !selected || operation;
+    grant.disabled = !selected || operation;
+    if (!picker.showDirectoryPicker) {
+      status.textContent = '当前浏览器不提供本地目录写入，可使用 ZIP 导出。';
+    } else if (!selected) {
+      status.textContent = '未授权';
+    } else {
+      status.textContent = '正在检查写入权限…';
+      const permission = await selected.queryPermission({ mode: 'readwrite' });
+      if (expected !== check) return;
+      status.textContent = permission === 'granted' ? '已授权写入' : '需要授权写入';
+      grant.disabled = permission === 'granted' || operation;
+    }
+  }
+
+  async function chooseFolder(): Promise<void> {
+    if (!picker.showDirectoryPicker || operation) return;
+    operation = true;
+    try {
+      const directory = await picker.showDirectoryPicker({ id: 'framesift-dataset', mode: 'readwrite' });
+      await app.storage.putDirectory(directory);
+      app.state.directory = directory;
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) throw error;
+      app.notice('目录选择已取消', 'info');
+    } finally {
+      operation = false;
+      await refresh();
+    }
+  }
+
+  choose.onclick = () => run(app, chooseFolder);
+  grant.onclick = () => run(app, async () => {
+    const directory = app.state.directory;
+    if (!directory || operation) return;
+    operation = true;
+    try {
+      const permission = await directory.requestPermission({ mode: 'readwrite' });
+      if (permission !== 'granted') app.notice('目录写入权限未授予', 'info');
+    } finally {
+      operation = false;
+      await refresh();
+    }
+  });
+  reset.onclick = () => run(app, async () => {
+    if (operation) return;
+    operation = true;
+    try {
+      await app.storage.resetDirectory();
+      app.state.directory = null;
+      app.notice('已重置保存目录', 'ok');
+    } finally {
+      operation = false;
+      await refresh();
+    }
+  });
+  return () => run(app, refresh);
+}

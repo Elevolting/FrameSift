@@ -1,0 +1,49 @@
+:root {
+  color-scheme: light;
+  --paper: #fff;
+  --ink: #000;
+  --ink-secondary: #262626;
+  --muted: #626168;
+  --subtle: #77767d;
+  --line: #d9d9d9;
+  --line-soft: #eae9ec;
+  --wash: #f7f7f8;
+  --control: #f1f2f4;
+  --plum: #741a66;
+  --plum-hover: #5d1051;
+  --purple: #8842fd;
+  --purple-light: #c394ff;
+  --tint: #f5efff;
+  --ok: #17634d;
+  --danger: #9e2939;
+  --display: Georgia, "Songti SC", SimSun, "Noto Serif CJK SC", serif;
+  --sans: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --radius: 8px;
+  --motion: 160ms ease;
+  font: 14px/1.5 var(--sans);
+  color: var(--ink);
+  background: var(--paper);
+  font-variant-numeric: tabular-nums;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}
+[hidden] { display: none !important; }
+h1, h2, h3, p { margin: 0; }
+h1, h2 { font-family: var(--display); font-weight: 600; }
+h1 { font-size: clamp(30px, 3.2vw, 44px); line-height: 1.16; letter-spacing: -.045em; }
+h2 { font-size: 20px; letter-spacing: -.025em; line-height: 1.25; }
+h3 { font-size: 14px; font-weight: 650; }
+svg { width: 17px; height: 17px; flex: none; }
+img { display: block; max-width: 100%; }
+::selection { color: #27051d; background: var(--purple-light); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; scroll-behavior: auto !important; }
+}
