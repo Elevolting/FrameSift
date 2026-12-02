@@ -17,8 +17,12 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             ffmpeg::detect_ffmpeg,
             ffmpeg::prepare_video,
+            ffmpeg::cancel_video_job,
+            ffmpeg::sample_video_frames,
             ffmpeg::release_video,
             ffmpeg::crop_source_frame,
+            ffmpeg::crop_source_frame_with_provenance,
+            ffmpeg::crop_source_frames_batch,
             http::ai_http_post,
             http::cancel_ai_http_post,
             fs_export::export_frame_pair,

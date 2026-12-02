@@ -16,7 +16,8 @@ export function roleLibrary(app: App) {
     <div class="field-grid"><label class="field">角色名<input id="role-name" required maxlength="80"></label>
       <label class="field">角色色标<input id="role-color" type="color"></label></div>
     <label class="field">特征描述<textarea id="role-description" rows="2" placeholder="发色、配饰、服装等辨识特征"></textarea></label>
-    <label class="field">训练触发词<input id="role-trigger" placeholder="例如 robot_amber"></label>
+    <div class="field-grid"><label class="field">训练触发词<input id="role-trigger" placeholder="例如 robot_amber"></label>
+      <label class="field">外扩留白（%）<input id="role-padding" type="number" min="0" max="50" step="1" placeholder="使用批次默认"></label></div>
     <label class="field">参考图（可多选）<input type="file" id="role-reference-input" multiple accept="image/*"></label>
     <div id="role-reference-list" class="reference-grid"></div>
     <div class="row spaced"><label class="check"><input type="checkbox" id="role-enabled">启用识别</label>
@@ -26,6 +27,7 @@ export function roleLibrary(app: App) {
   const name = query<HTMLInputElement>(editor, '#role-name');
   const desc = query<HTMLTextAreaElement>(editor, '#role-description');
   const trigger = query<HTMLInputElement>(editor, '#role-trigger');
+  const padding = query<HTMLInputElement>(editor, '#role-padding');
   const color = query<HTMLInputElement>(editor, '#role-color');
   const enabled = query<HTMLInputElement>(editor, '#role-enabled');
   const refs = query<HTMLInputElement>(editor, '#role-reference-input');
@@ -58,6 +60,7 @@ export function roleLibrary(app: App) {
     name.value = role?.name ?? '';
     desc.value = role?.description ?? '';
     trigger.value = role?.trigger ?? '';
+    padding.value = role?.padding === undefined ? '' : String(Math.round(role.padding * 100));
     color.value = role?.color ?? COLORS[app.state.roles.length % COLORS.length]!;
     refs.value = '';
     enabled.checked = role?.enabled ?? true;
@@ -103,7 +106,8 @@ export function roleLibrary(app: App) {
       building = true;
       save.disabled = true;
       const role: Role = { id: current?.id ?? crypto.randomUUID(), name: name.value.trim(), description: desc.value.trim(),
-        trigger: trigger.value, color: color.value, enabled: enabled.checked, references: [...references] };
+        trigger: trigger.value, color: color.value, enabled: enabled.checked, references: [...references],
+        ...(padding.value === '' ? {} : { padding: padding.valueAsNumber / 100 }) };
       try {
         for (const [index, file] of role.references.entries()) {
           try {

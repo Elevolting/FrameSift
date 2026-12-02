@@ -16,6 +16,7 @@ export function files(root: HTMLElement, app: App) {
           <button class="btn" type="button" id="reauthorize-folder">重新授权</button>
           <button class="btn" type="button" id="reset-folder">重置</button></div>
         <p class="muted">${desktop ? '手动保存和 AI 提取页的「写入目录」会按角色写入子目录。' : '在 AI 提取页选择「写入目录」，已接收的裁剪会按角色写入子目录。'}每张 PNG 附同名 TXT，重名时追加编号。</p>
+        <p class="muted">目录和 ZIP 导出均包含 <code>metadata.jsonl</code> 与按角色平衡重复次数的 <code>dataset_config.toml</code>。ZIP 导出含 10 个及以上镜头组时，按组分入 <code>train/</code> 和 <code>val/</code>。</p>
       </div>
     </section>`;
   const choose = query<HTMLButtonElement>(root, '#choose-folder');

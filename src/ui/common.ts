@@ -1,8 +1,8 @@
 import { icon } from '../brand/logo';
 import type { Storage } from '../core/storage';
-import { cropSourceFrame } from '../core/runtime';
-import type { Playback } from '../core/runtime';
-import type { AppState, GalleryItem, Page, Rect, Role, Source } from '../core/types';
+import { cropSourceFramesBatch, cropSourceFrameWithProvenance } from '../core/runtime';
+import type { Playback, PreparedVideo, SourceFrameCrop } from '../core/runtime';
+import type { AppState, Box, CropProvenance, GalleryItem, Match, Page, Rect, Role, Size, Source } from '../core/types';
 import { capture, imageBlob } from '../core/video';
 
 export interface App {
@@ -106,11 +106,64 @@ export function createDialog(id: string, title: string): HTMLDialogElement {
   return dialog;
 }
 
+export function toBox(rect: Rect, size: Size): Box {
+  return [rect.y / size.height * 1000, rect.x / size.width * 1000,
+    (rect.y + rect.height) / size.height * 1000, (rect.x + rect.width) / size.width * 1000];
+}
+
+interface CapturedCrop {
+  png: Blob;
+  rect: Rect;
+  provenance: CropProvenance & { finalBox: Box };
+}
+
+function nativeCrop({ png, crop, pts, sourcePath, cropPath, rotation }: SourceFrameCrop, size: Size): CapturedCrop {
+  return { png, rect: crop, provenance: { pts, sourcePath, cropPath, rotation, finalBox: toBox(crop, size) } };
+}
+
+function cropPlayback(video: HTMLVideoElement, playback: PreparedVideo): PreparedVideo {
+  // Square-pixel proxies can be padded, but their crop coordinates already use source pixels.
+  if (playback.strategy === 'transcode' && playback.displaySize === undefined) return playback;
+  return { ...playback, displaySize: { width: video.videoWidth, height: video.videoHeight } };
+}
+
+export async function captureCrop(video: HTMLVideoElement, playback: Playback, time: number, rect: Rect): Promise<CapturedCrop> {
+  if (playback instanceof File) {
+    const png = await imageBlob(capture(video, rect), 'image/png');
+    return { png, rect, provenance: { pts: time, finalBox: toBox(rect, { width: video.videoWidth, height: video.videoHeight }),
+      cropPath: 'canvas' } };
+  }
+  return nativeCrop(await cropSourceFrameWithProvenance(cropPlayback(video, playback), time, rect), playback);
+}
+
+function itemFromCrop({ png, rect: { width, height }, provenance }: CapturedCrop, source: Source, time: number,
+  role: Role | null, label: string, caption: string, detectedBox: Box | undefined): GalleryItem {
+  return { id: crypto.randomUUID(), source, time, png, width, height,
+    label, roleId: role?.id ?? null, color: role?.color ?? '#737373', trigger: role?.trigger ?? '', caption,
+    createdAt: Date.now(), provenance: { ...provenance, originalBox: detectedBox ?? provenance.finalBox,
+      edited: false, uncertain: false, originalCaption: caption } };
+}
+
 export async function galleryItem(video: HTMLVideoElement, playback: Playback, source: Source, time: number, rect: Rect,
-  role: Role | null, label: string, caption: string): Promise<GalleryItem> {
-  const png = !(playback instanceof File) && playback.strategy === 'transcode'
-    ? await cropSourceFrame(playback, time, rect)
-    : await imageBlob(capture(video, rect), 'image/png');
-  return { id: crypto.randomUUID(), source, time, png, width: rect.width, height: rect.height,
-    label, roleId: role?.id ?? null, color: role?.color ?? '#737373', trigger: role?.trigger ?? '', caption, createdAt: Date.now() };
+  role: Role | null, label: string, caption: string, detectedBox?: Box): Promise<GalleryItem> {
+  return itemFromCrop(await captureCrop(video, playback, time, rect), source, time, role, label, caption, detectedBox);
+}
+
+export async function galleryItemsFromFrame(video: HTMLVideoElement, playback: Playback, source: Source, time: number,
+  candidates: readonly { rect: Rect; match: Match }[], signal: AbortSignal): Promise<GalleryItem[]> {
+  signal.throwIfAborted();
+  if (!(playback instanceof File) && playback.strategy === 'transcode' && candidates.length > 1) {
+    const crops = await cropSourceFramesBatch(cropPlayback(video, playback), time, candidates.map(({ rect }) => rect));
+    signal.throwIfAborted();
+    return crops.map((crop, index) => {
+      const { role, label, caption, bbox } = candidates[index]!.match;
+      return itemFromCrop(nativeCrop(crop, playback), source, time, role, label, caption, bbox);
+    });
+  }
+  const items: GalleryItem[] = [];
+  for (const { rect, match: { role, label, caption, bbox } } of candidates) {
+    items.push(await galleryItem(video, playback, source, time, rect, role, label, caption, bbox));
+    signal.throwIfAborted();
+  }
+  return items;
 }

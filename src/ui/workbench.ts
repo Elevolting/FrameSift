@@ -2,7 +2,7 @@ import { icon } from '../brand/logo';
 import { createVisionClient } from '../core/ai-client';
 import { clamp, dragRect, fitCrop, fromBox, fullFrame, RATIOS } from '../core/crop-math';
 import { exportDesktopDirectory, savePNG } from '../core/exporter';
-import { chooseDesktopVideo, desktop, prepareDesktopVideo, watchDesktopDrop } from '../core/runtime';
+import { cancelVideoJob, chooseDesktopVideo, desktop, prepareDesktopVideo, watchDesktopDrop } from '../core/runtime';
 import type { Playback, VideoInput } from '../core/runtime';
 import type { Action, Match, Point, Ratio, Rect, Source } from '../core/types';
 import { createDecoder, previewFrame, sourceId } from '../core/video';
@@ -19,7 +19,7 @@ const STRATEGY_LABEL: Readonly<Record<Exclude<Playback, File>['strategy'], strin
   direct: '原生直通', remux: '无损换壳', transcode: '兼容预览 · 原片裁剪',
 };
 const STRATEGY_PROGRESS: typeof STRATEGY_LABEL = {
-  direct: '正在打开原片…', remux: '正在无损换壳…', transcode: '正在生成兼容预览…',
+  direct: '打开原片', remux: '无损换壳', transcode: '转码预览',
 };
 
 export function workbench(root: HTMLElement, app: App, onSource: (selected: SelectedVideo | null) => void) {
@@ -35,6 +35,13 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
         <div class="player-stage" id="player-stage">
           <div class="player-empty" id="player-empty"><div class="empty-icon">${icon('video')}</div><h2>选择本地视频</h2>
             <p>将视频拖到这里，或点击上方的打开按钮。</p></div>
+          <div class="prepare-status" id="prepare-status" hidden>
+            <div class="stack small">
+              <p class="mono" id="prepare-stage" role="status"></p>
+              <progress id="prepare-progress" max="100" aria-label="视频加载进度"></progress>
+            </div>
+            <button class="btn" type="button" id="cancel-prepare">取消加载</button>
+          </div>
           <div class="source-frame" id="source-frame" hidden>
             <video id="source-video" preload="auto" playsinline></video>
             <div id="crop-surface" class="crop-surface" aria-label="视频裁剪区域"></div>
@@ -88,6 +95,12 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
   const stage = query(root, '#player-stage');
   const surface = query(root, '#crop-surface');
   const empty = query(root, '#player-empty');
+  const videoName = query(root, '#video-name');
+  const dimensions = query(root, '#video-dimensions');
+  const prepareStatus = query(root, '#prepare-status');
+  const prepareStage = query(root, '#prepare-stage');
+  const prepareProgress = query<HTMLProgressElement>(root, '#prepare-progress');
+  const cancelPrepare = query<HTMLButtonElement>(root, '#cancel-prepare');
   const hud = query(root, '#player-hud');
   const slider = query<HTMLInputElement>(root, '#video-seek');
   const pad = query<HTMLInputElement>(root, '#crop-padding');
@@ -115,6 +128,7 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
   let seeking = false;
   let writing = false;
   let scan: AbortController | null = null;
+  let prepareJobId: string | null = null;
   let pendingSource: { source: Source; time: number } | null = null;
 
   const openHint = element('span', 'file-mode', '本地视频');
@@ -151,6 +165,7 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
     locate.disabled = !loaded || seeking || writing || scan !== null || !app.state.roles.some(role => role.enabled);
     saveMatches.disabled = !loaded || !matches.length || seeking || writing || scan !== null;
     cancel.hidden = scan === null;
+    prepareStatus.hidden = prepareJobId === null || seeking;
     choose.disabled = seeking || scan !== null || writing;
     if (desktop) choose.innerHTML = icon('upload') + (loaded ? '更换文件' : '打开视频');
     query(root, '#enabled-role-count').textContent = `${app.state.roles.filter(role => role.enabled).length} 个启用`;
@@ -208,31 +223,71 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
     }
   }
 
+  function renderPrepare(stage: string, percent: number | null): void {
+    if (percent === null) prepareProgress.removeAttribute('value');
+    else prepareProgress.value = percent;
+    prepareStage.textContent = percent === null ? `${stage}…` : `${stage} ${percent}%`;
+  }
+
+  function resetPlayer(): void {
+    frame.hidden = true;
+    empty.hidden = false;
+    videoName.textContent = '未载入视频';
+    dimensions.textContent = '—';
+    const elapsed = query(root, '#video-time');
+    elapsed.textContent = clock(0);
+    delete elapsed.dataset.time;
+    query(root, '#video-total').textContent = '/ ' + clock(0);
+    slider.max = '1';
+    slider.value = '0';
+    slider.style.removeProperty('--range-progress');
+  }
+
   async function load(input: VideoInput, time: number | null): Promise<void> {
     if (seeking || scan || writing) throw new Error('请等待当前帧操作结束');
+    const previousJobId = prepareJobId;
+    const jobId = input instanceof File ? null : crypto.randomUUID();
+    prepareJobId = jobId;
+    const isCurrentLoad = (): boolean => jobId === null || prepareJobId === jobId;
+    if (previousJobId !== null) run(app, () => cancelVideoJob(previousJobId));
     const prior = playback;
-    const videoName = query(root, '#video-name');
-    const dimensions = query(root, '#video-dimensions');
-    seeking = true;
+    seeking = jobId === null;
     clearSelection();
     source = null;
     playback = null;
-    videoName.textContent = input instanceof File ? '正在读取视频…' : '正在探测视频并准备预览…';
+    videoName.textContent = input instanceof File ? '正在读取视频…' : input.path.split(/[/\\]/).at(-1) ?? input.path;
     dimensions.textContent = '—';
-    refresh();
-    frame.hidden = false;
+    let prepareLabel = '探测视频';
+    let percent: number | null = null;
+    if (jobId !== null) renderPrepare(prepareLabel, percent);
+    frame.hidden = jobId !== null;
     empty.hidden = true;
+    refresh();
     try {
-      if (!(input instanceof File)) {
-        decoder.close();
-        onSource(null);
-        await release(prior);
-      }
-      playback = input instanceof File ? input : await prepareDesktopVideo(input.path, strategy => {
-        videoName.textContent = STRATEGY_PROGRESS[strategy];
+      if (jobId !== null || (prior && !(prior instanceof File))) decoder.close();
+      onSource(null);
+      if (prior && !(prior instanceof File)) await release(prior);
+      if (!isCurrentLoad()) return;
+      const nextPlayback = input instanceof File ? input : await prepareDesktopVideo(input.path, strategy => {
+        if (!isCurrentLoad() || seeking) return;
+        prepareLabel = STRATEGY_PROGRESS[strategy];
+        renderPrepare(prepareLabel, percent);
+      }, jobId ?? undefined, value => {
+        if (!isCurrentLoad() || seeking) return;
+        percent = value;
+        renderPrepare(prepareLabel, percent);
       });
+      if (!isCurrentLoad()) {
+        await release(nextPlayback);
+        return;
+      }
+      seeking = true;
+      playback = nextPlayback;
+      frame.hidden = false;
+      refresh();
       if (!(playback instanceof File)) videoName.textContent = `${STRATEGY_LABEL[playback.strategy]} · 正在打开…`;
-      source = await decoder.open(playback, new AbortController().signal);
+      const { signal } = new AbortController();
+      source = await decoder.open(playback, signal);
       frame.style.setProperty('--aspect', String(source.width / source.height));
       video.style.width = video.videoWidth === source.width ? '' : `${100 * video.videoWidth / source.width}%`;
       video.style.height = video.videoHeight === source.height ? '' : `${100 * video.videoHeight / source.height}%`;
@@ -241,23 +296,24 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
       dimensions.textContent = `${source.width} × ${source.height}${playback instanceof File ? '' : ' · ' + STRATEGY_LABEL[playback.strategy]}`;
       query(root, '#video-total').textContent = '/ ' + clock(source.duration);
       slider.max = String(source.duration);
-      if (time !== null) await decoder.seek(time + 0.0002, new AbortController().signal);
+      if (time !== null) await decoder.seek(time + 0.0002, signal);
       onSource({ input, playback, info: source });
       timing();
     } catch (error) {
+      if (!isCurrentLoad()) return;
       source = null;
       decoder.close();
-      await release(playback);
+      const failed = playback;
       playback = null;
-      frame.hidden = true;
-      empty.hidden = false;
-      videoName.textContent = '未载入视频';
-      query(root, '#video-time').textContent = clock(0);
-      query(root, '#video-total').textContent = '/ ' + clock(0);
+      resetPlayer();
+      if (failed) await release(failed);
       throw error;
     } finally {
-      seeking = false;
-      refresh();
+      if (isCurrentLoad()) {
+        prepareJobId = null;
+        seeking = false;
+        refresh();
+      }
     }
   }
 
@@ -391,6 +447,15 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
   }
 
   choose.onclick = () => run(app, () => chooseSource(null));
+  cancelPrepare.onclick = () => {
+    const jobId = prepareJobId;
+    if (jobId === null || seeking) return;
+    prepareJobId = null;
+    resetPlayer();
+    refresh();
+    choose.focus();
+    run(app, () => cancelVideoJob(jobId));
+  };
   input.onchange = () => {
     const file = input.files?.[0];
     if (!file) return;

@@ -6,6 +6,8 @@ export type VisionTarget =
   | { mode: 'roles'; roles: readonly Role[] }
   | { mode: 'text'; description: string };
 
+export type CaptionStyle = 'natural' | 'tags';
+
 interface InlineImage { url: string; mime: 'image/jpeg' }
 interface VisionRequest {
   config: AIConfig;
@@ -48,6 +50,31 @@ function modelJSON(content: string): JsonObject {
   } catch (error) {
     throw new SyntaxError(`模型 JSON 无法解析：${error instanceof Error ? error.message : String(error)}`);
   }
+}
+
+function withExtraPrompt(prompt: string, extraPrompt: string): string {
+  return [prompt, extraPrompt.trim()].filter(Boolean).join('\n\n额外提示：');
+}
+
+export function buildCropCaptionPrompt(roleName: string, trigger: string, style: CaptionStyle, extraPrompt: string): string {
+  const subject = JSON.stringify({ roleName, trigger });
+  const format = style === 'natural'
+    ? 'Write a concise English caption describing visible pose, expression, outfit, framing, and lighting.'
+    : 'Write comma-separated lowercase English Danbooru-style tags for LoRA training. Use underscores within multi-word tags.';
+  return [
+    withExtraPrompt(`[FrameSift:crop-caption]\nTarget subject: ${subject}`, extraPrompt),
+    'Inspect only the single cropped image. Describe only the target subject and details visible in the crop.',
+    'Never mention other people who are cropped out or partially visible at the edges. Never attribute their features to the target.',
+    'Use the role name and trigger only as subject labels. Omit both from the caption.',
+    format,
+    'Return only a strict JSON object in the form {"caption": "..."}, without Markdown or surrounding text.',
+  ].join('\n');
+}
+
+export function parseCropCaption(content: string): string {
+  const caption = optionalText(modelJSON(content).caption, 'caption');
+  if (!caption) throw new TypeError('模型响应缺少非空 caption 字段');
+  return caption;
 }
 
 function parseBox(value: Json | undefined): Box {
@@ -159,7 +186,7 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-async function requestText(request: VisionRequest, prompt: string, images: readonly InlineImage[]): Promise<string> {
+async function requestText(request: VisionRequest, text: string, images: readonly InlineImage[]): Promise<string> {
   const { protocol, config, signal } = request;
   const endpoint = endpointFor(protocol, config);
   const headers = new Headers({ 'Content-Type': 'application/json' });
@@ -167,7 +194,6 @@ async function requestText(request: VisionRequest, prompt: string, images: reado
     headers.set(protocol === 'openai' ? 'Authorization' : 'x-goog-api-key',
       protocol === 'openai' ? `Bearer ${config.key}` : config.key);
   }
-  const text = [prompt, config.extraPrompt.trim()].filter(Boolean).join('\n\n额外提示：');
   const payload = protocol === 'openai'
     ? { model: config.model.trim(), messages: [{ role: 'user', content: [
         { type: 'text', text }, ...images.map(image => ({ type: 'image_url', image_url: { url: image.url } })),
@@ -226,9 +252,13 @@ async function targetContext(target: VisionTarget, side: number, signal: AbortSi
 export async function createVisionClient(request: VisionRequest, target: VisionTarget) {
   const { instruction, references } = await targetContext(target, request.config.uploadSide, request.signal);
   return {
+    async test(): Promise<void> {
+      await probeVision(request);
+    },
     async locate(frame: HTMLCanvasElement): Promise<VisionResult> {
       const prompt = `[FrameSift:vision]\n第一张图是待识别的视频帧。请列出目标的每个可见实例，给出紧贴可见范围的边界框，不要输出参考图结果。\n${instruction}\n仅返回 JSON 且坐标以整帧宽高归一到 0..1000，顺序严格为 [ymin,xmin,ymax,xmax]。caption 用短训练标签描述画面。格式：{"matches":[{"matched":true,"characterId":"已知 ID 或空字符串","characterName":"角色名","bbox":[15,20,980,990],"confidence":0.9,"caption":"tag"}],"summaryReason":"可选"}。无命中时用 {"matches":[]}。`;
-      return parseVision(await requestText(request, prompt, [asImage(frame), ...references]), target);
+      const text = withExtraPrompt(prompt, request.config.extraPrompt);
+      return parseVision(await requestText(request, text, [asImage(frame), ...references]), target);
     },
     async scanGrid(frames: readonly HTMLCanvasElement[]): Promise<number[]> {
       if (frames.length < 1 || frames.length > 9) throw new RangeError('一张拼图只能包含 1–9 帧');
@@ -250,7 +280,15 @@ export async function createVisionClient(request: VisionRequest, target: VisionT
         ctx.fillText(String(index + 1), x + 11, y + 19);
       }
       const prompt = `[FrameSift:grid]\n第一张图是 3×3 编号拼图，共 ${frames.length} 帧。只判断哪些编号可能含有目标，忽略未编号方格。\n${instruction}\n仅返回 JSON 对象 {"hits":[编号整数]}，编号范围 1..${frames.length}。无命中返回空数组，可附 notes 文本。`;
-      return parseGrid(await requestText(request, prompt, [asImage(sheet), ...references]), frames.length);
+      const text = withExtraPrompt(prompt, request.config.extraPrompt);
+      return parseGrid(await requestText(request, text, [asImage(sheet), ...references]), frames.length);
+    },
+    async captionCrop(png: Blob, roleName: string, trigger: string, style: CaptionStyle, signal: AbortSignal): Promise<string> {
+      signal.throwIfAborted();
+      const crop = await resizeImage(png, request.config.uploadSide);
+      signal.throwIfAborted();
+      const prompt = buildCropCaptionPrompt(roleName, trigger, style, request.config.extraPrompt);
+      return parseCropCaption(await requestText({ ...request, signal }, prompt, [asImage(crop)]));
     },
   };
 }
@@ -262,5 +300,6 @@ export async function probeVision(request: VisionRequest): Promise<void> {
   ctx.fillRect(0, 0, 64, 64);
   ctx.fillStyle = '#741a66';
   ctx.fillRect(16, 16, 32, 32);
-  await requestText(request, '[FrameSift:test]\n请用短文本描述图像中的形状。', [asImage(canvas)]);
+  const prompt = withExtraPrompt('[FrameSift:test]\n请用短文本描述图像中的形状。', request.config.extraPrompt);
+  await requestText(request, prompt, [asImage(canvas)]);
 }
