@@ -1,8 +1,9 @@
 import { clamp, fullFrame } from './crop-math';
 import type { Playback, VideoInput } from './runtime';
-import type { Rect, Size, Source } from './types';
+import type { FilterFunnelStats, Rect, Size, Source } from './types';
 
 const EPSILON = 0.0002;
+const DEDUP_SIMILARITY = 6;
 
 export function sourceId(input: VideoInput): string {
   return JSON.stringify(input instanceof File ? [input.name, input.size, input.lastModified] : ['desktop', input.path]);
@@ -150,9 +151,13 @@ export function createDecoder(video: HTMLVideoElement) {
       throw error;
     }
     observe();
-    const nativeSize = !(input instanceof File) && input.strategy === 'transcode' ? input : null;
-    return { id: sourceId(source), name, width: nativeSize?.width ?? video.videoWidth,
-      height: nativeSize?.height ?? video.videoHeight, duration: video.duration };
+    const display = { width: video.videoWidth, height: video.videoHeight };
+    if (input instanceof File) return { id: sourceId(source), name, ...display, duration: video.duration };
+    // Square-pixel proxies can have a padded edge beyond the original pixel bounds.
+    const size = input.strategy === 'transcode' && input.displaySize === undefined
+      ? { width: input.width, height: input.height } : display;
+    if (input.strategy !== 'transcode' || input.displaySize !== undefined) input.displaySize = size;
+    return { id: sourceId(source), name, ...size, duration: video.duration };
   }
 
   async function seek(target: number, signal: AbortSignal): Promise<number> {
@@ -206,6 +211,32 @@ export interface FrameStats {
   sceneColors: Uint8ClampedArray;
 }
 
+function downsampleFrame(pixels: Uint8ClampedArray, width: number, height: number): Uint8ClampedArray {
+  // Use the same pixel-area weights and rounding as the desktop sampler.
+  const area = 64 * 36;
+  const output = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const top = y * 36;
+    const bottom = top + 36;
+    for (let x = 0; x < width; x++) {
+      const left = x * 64;
+      const right = left + 64;
+      const sums = [0, 0, 0, 0];
+      for (let sy = Math.floor(top / height); sy < Math.ceil(bottom / height); sy++) {
+        const weightY = Math.min(bottom, (sy + 1) * height) - Math.max(top, sy * height);
+        for (let sx = Math.floor(left / width); sx < Math.ceil(right / width); sx++) {
+          const weightX = Math.min(right, (sx + 1) * width) - Math.max(left, sx * width);
+          const offset = 4 * (sy * 64 + sx);
+          for (let c = 0; c < 4; c++) sums[c] = sums[c]! + pixels[offset + c]! * weightX * weightY;
+        }
+      }
+      const offset = 4 * (y * width + x);
+      for (let c = 0; c < 4; c++) output[offset + c] = Math.floor((sums[c]! + area / 2) / area);
+    }
+  }
+  return output;
+}
+
 export function measureFrame(video: HTMLVideoElement, time: number): FrameStats {
   const canvas = canvasOf(64, 36);
   const ctx = contextOf(canvas, true);
@@ -229,11 +260,7 @@ export function measureFrame(video: HTMLVideoElement, time: number): FrameStats 
     }
   }
   const count = 62 * 34;
-  const hashCanvas = canvasOf(9, 8);
-  const hashContext = contextOf(hashCanvas, true);
-  hashContext.imageSmoothingQuality = 'high';
-  hashContext.drawImage(canvas, 0, 0, 9, 8);
-  const hashPixels = hashContext.getImageData(0, 0, 9, 8).data;
+  const hashPixels = downsampleFrame(pixels, 9, 8);
   const luma = (offset: number): number => 0.2126 * hashPixels[offset]! + 0.7152 * hashPixels[offset + 1]! + 0.0722 * hashPixels[offset + 2]!;
   let hash = 0n;
   for (let y = 0; y < 8; y++) {
@@ -242,11 +269,7 @@ export function measureFrame(video: HTMLVideoElement, time: number): FrameStats 
       hash = (hash << 1n) | BigInt(luma(left) > luma(left + 4));
     }
   }
-  const sceneCanvas = canvasOf(12, 8);
-  const sceneContext = contextOf(sceneCanvas, true);
-  sceneContext.imageSmoothingQuality = 'high';
-  sceneContext.drawImage(canvas, 0, 0, 12, 8);
-  const sceneColors = sceneContext.getImageData(0, 0, 12, 8).data;
+  const sceneColors = downsampleFrame(pixels, 12, 8);
   return { time, clarity: squares / count - (sum / count) ** 2, hash, sceneColors };
 }
 
@@ -265,7 +288,7 @@ function hashDistance(a: bigint, b: bigint): number {
   return count;
 }
 
-export function selectFrames(samples: readonly FrameStats[], threshold: number, maxGap: number, similarity: number) {
+function sharpestByScene(samples: readonly FrameStats[], threshold: number, maxGap: number): FrameStats[] {
   const scenes: FrameStats[] = [];
   let sharpest: FrameStats | undefined;
   let start = 0;
@@ -282,12 +305,77 @@ export function selectFrames(samples: readonly FrameStats[], threshold: number, 
     else if (sample.clarity > sharpest.clarity) sharpest = sample;
   }
   if (sharpest) scenes.push(sharpest);
+  return scenes;
+}
 
-  const prioritized = [...scenes].sort((a, b) => b.clarity - a.clarity);
+function deduplicate(prioritized: readonly FrameStats[], similarity: number): FrameStats[] {
   const kept: FrameStats[] = [];
   for (const sample of prioritized) {
     if (!kept.some(prior => hashDistance(prior.hash, sample.hash) <= similarity)) kept.push(sample);
   }
+  return kept;
+}
+
+type LocalFilterStats = Pick<FilterFunnelStats,
+  'plannedSamples' | 'sceneSegments' | 'sharpnessSelected' | 'dedupRemoved' | 'afterLocalFilter'>;
+
+export function selectFramesWithStats(samples: readonly FrameStats[], threshold: number, maxFrames: number,
+  dedupEnabled: boolean): { selected: FrameStats[]; stats: LocalFilterStats } {
+  if (!Number.isSafeInteger(maxFrames) || maxFrames < 0) throw new RangeError(`候选帧上限须为非负整数（${maxFrames}）`);
+  const prioritized = sharpestByScene(samples, threshold, Infinity).sort((a, b) => b.clarity - a.clarity);
+  const kept = dedupEnabled ? deduplicate(prioritized, DEDUP_SIMILARITY) : prioritized;
+  const selected = kept.slice(0, maxFrames).sort((a, b) => a.time - b.time);
+  return { selected, stats: { plannedSamples: samples.length, sceneSegments: prioritized.length, sharpnessSelected: prioritized.length,
+    dedupRemoved: prioritized.length - kept.length, afterLocalFilter: selected.length } };
+}
+
+function isAdaptiveSceneCut(changes: readonly number[], index: number, sensitivity: number): boolean {
+  const distance = changes[index]!;
+  const radius = 2;
+  const start = Math.max(0, index - radius);
+  const end = Math.min(changes.length, index + radius + 1);
+  let neighboringChanges = 0;
+  for (let neighbor = start; neighbor < end; neighbor++) {
+    if (neighbor !== index) neighboringChanges += changes[neighbor]!;
+  }
+  const baseline = neighboringChanges / Math.max(1, end - start - 1);
+  return distance >= sensitivity && distance > baseline && distance >= 2 * baseline;
+}
+
+function diverseShotFrames(samples: FrameStats[], limit: number): FrameStats[] {
+  const kept: FrameStats[] = [];
+  for (const sample of samples.toSorted((a, b) => b.clarity - a.clarity)) {
+    if (kept.every(prior => hashDistance(prior.hash, sample.hash) >= DEDUP_SIMILARITY)) kept.push(sample);
+    if (kept.length === limit) break;
+  }
+  return kept;
+}
+
+export function selectFramesAdaptive(samples: readonly FrameStats[], sensitivity: number, maxPerScene: number,
+  maxFrames: number, dedupEnabled: boolean): { selected: FrameStats[]; stats: LocalFilterStats } {
+  if (!Number.isFinite(sensitivity) || sensitivity < 0) throw new RangeError(`场景变化阈值须为非负有限数（${sensitivity}）`);
+  if (!Number.isFinite(maxPerScene)) throw new RangeError(`单场景候选帧上限须为有限数（${maxPerScene}）`);
+  if (!Number.isSafeInteger(maxFrames) || maxFrames < 0) throw new RangeError(`候选帧上限须为非负整数（${maxFrames}）`);
+
+  const shotLimit = Math.max(1, Math.floor(maxPerScene));
+  const changes = samples.slice(1).map((sample, index) => sceneDistance(samples[index]!.sceneColors, sample.sceneColors));
+  const sceneEnds: number[] = [];
+  for (const index of changes.keys()) {
+    if (isAdaptiveSceneCut(changes, index, sensitivity)) sceneEnds.push(index + 1);
+  }
+  if (samples.length > 0) sceneEnds.push(samples.length);
+
+  const prioritized = sceneEnds.flatMap((end, index) => diverseShotFrames(samples.slice(sceneEnds[index - 1] ?? 0, end), shotLimit))
+    .sort((a, b) => b.clarity - a.clarity);
+  const kept = dedupEnabled ? deduplicate(prioritized, DEDUP_SIMILARITY) : prioritized;
+  const selected = kept.slice(0, maxFrames).sort((a, b) => a.time - b.time);
+  return { selected, stats: { plannedSamples: samples.length, sceneSegments: sceneEnds.length, sharpnessSelected: prioritized.length,
+    dedupRemoved: prioritized.length - kept.length, afterLocalFilter: selected.length } };
+}
+
+export function selectFrames(samples: readonly FrameStats[], threshold: number, maxGap: number, similarity: number) {
+  const scenes = sharpestByScene(samples, threshold, maxGap);
+  const kept = deduplicate(scenes.sort((a, b) => b.clarity - a.clarity), similarity);
   return { frames: kept.sort((a, b) => a.time - b.time), scenes: scenes.length };
 }
 

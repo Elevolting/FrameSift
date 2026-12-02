@@ -1,4 +1,4 @@
-import type { Action, AIConfig, Directory, GalleryItem, Json, JsonObject, Protocol, Role, Shortcuts } from './types';
+import type { Action, AIConfig, Directory, GalleryItem, Json, JsonObject, Protocol, ReviewSession, Role, Shortcuts } from './types';
 
 const PREFIX = 'framesift.';
 const DB_NAME = 'FrameSift';
@@ -73,12 +73,13 @@ export function saveShortcuts(shortcuts: Shortcuts): void {
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
+    const request = indexedDB.open(DB_NAME, 2);
     request.onupgradeneeded = () => {
       const db = request.result;
-      db.createObjectStore('roles', { keyPath: 'id' });
-      db.createObjectStore('gallery', { keyPath: 'id' });
-      db.createObjectStore('files');
+      if (!db.objectStoreNames.contains('roles')) db.createObjectStore('roles', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('gallery')) db.createObjectStore('gallery', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('files')) db.createObjectStore('files');
+      if (!db.objectStoreNames.contains('review_sessions')) db.createObjectStore('review_sessions', { keyPath: 'id' });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('无法打开 FrameSift 数据库'));
@@ -118,6 +119,10 @@ export async function createStorage() {
     getDirectory: () => transact<Directory | undefined>('files', 'readonly', store => store.get('directory')),
     putDirectory: (directory: Directory) => transact('files', 'readwrite', store => store.put(directory, 'directory')),
     resetDirectory: () => transact('files', 'readwrite', store => store.delete('directory')),
+    getReviewSessions: () => transact<ReviewSession[]>('review_sessions', 'readonly', store => store.getAll()),
+    getReviewSession: (id: string) => transact<ReviewSession | undefined>('review_sessions', 'readonly', store => store.get(id)),
+    putReviewSession: (session: ReviewSession) => transact<IDBValidKey>('review_sessions', 'readwrite', store => store.put(session)),
+    deleteReviewSession: (id: string): Promise<void> => transact('review_sessions', 'readwrite', store => store.delete(id)),
   };
 }
 

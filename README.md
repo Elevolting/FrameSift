@@ -17,12 +17,13 @@
 
 ## Highlights
 
-- **Lossless Source-Pixel Cropping** — Scrub frame by frame, draw freeform or locked aspect-ratio boxes (8 presets + margin padding), and export integer-pixel PNGs directly from decoded source frames.
-- **Multi-Character Library & Same-Frame Detection** — Manage unlimited character profiles with 1–N reference images (no three-view restriction), per-character colors, padding, and trigger words persisted in IndexedDB. Detect and switch between multiple characters in a single frame.
-- **Local Zero-Token Pre-Screening + 3×3 Grid Scan** — Combine scene-change sampling, Laplacian sharpness selection, 64-bit dHash deduplication, and optional 3×3 numbered contact-sheet coarse scanning to drastically cut vision API token costs before fine-grained bounding-box cropping.
-- **Dual Extraction Modes** — Extract by character reference library or by pure natural-language target description (zero reference images required).
-- **Dataset-Ready Packaging** — Filter by review status, character/target, confidence, and minimum crop side; review rapidly with keyboard shortcuts (`←/→`, `A`, `D`, `E`); export per-character folders with paired `.png` + UTF-8 `.txt` captions (both direct folder write and ZIP).
-- **Desktop Format Compatibility & Zero CORS (Tauri 2.0 + FFmpeg)** — Automatically probes videos with `ffprobe` and routes through **Direct** (`mp4/webm`), **Lossless Remux** (`mkv/mov/ts/flv` H.264), or **Preview Transcode + Source-File Lossless Crop** (`10-bit HEVC`, `AVI`, `ProRes`, etc.). Routes AI requests through native Rust HTTP to bypass browser CORS limits.
+- **Lossless Source-Pixel Cropping** — Step through decoded frames and export integer-pixel PNGs with freeform boxes or 8 aspect-ratio presets and padding. Desktop crops map preview coordinates to rotated source pixels with sample aspect ratio (SAR) accounted for, and record the decoded frame's presentation timestamp (PTS) and the original and final boxes. On the desktop `transcode` path, multiple detections in one frame share a single source decode.
+- **Multi-Character Library & Same-Frame Detection** — Store character profiles with one or more reference images, colors, padding, and trigger words in IndexedDB. Detect and switch between characters in the same frame.
+- **Local Zero-Token Pre-Screening + 3×3 Grid Scan** — Select sharp frames using scene changes and Laplacian sharpness, or enable adaptive selection for multiple diverse candidates per shot. Toggle global 64-bit dHash deduplication and the optional 3×3 contact-sheet scan. The filter funnel shows counts from sampling through fine detection, including fine-detection requests.
+- **Dual Extraction Modes & Crop-Only Captioning** — Extract using the character library or a text description. Optionally caption each crop independently in natural English or Danbooru-style tags to reduce cross-character caption leakage. Re-caption individual crops during review.
+- **Resumable Review** — IndexedDB saves review sessions and periodic extraction checkpoints for crash recovery. Restore saved candidates from the restore bar, compare the source frame and crop side by side, and adjust the crop box interactively. Reassign roles or mark them **Uncertain**, check role reference thumbnails, and edit captions inline. Batch accept or reject filtered candidates, accept by confidence threshold, and use `Ctrl+Z` to undo up to 30 decisions, role changes, or caption edits in the active session.
+- **Dataset Quality & Traceable Export** — Inspect concept counts, recommended `num_repeats`, and short-side resolution distribution in the paginated Gallery. Scan saved crops across the current scope for dHash near-duplicates. Export paired PNG and UTF-8 TXT files with `metadata.jsonl` for provenance and `dataset_config.toml` for sd-scripts.
+- **Desktop Decoding & Native HTTP (Tauri 2.0 + FFmpeg)** — Probes videos with `ffprobe` and routes through **Direct** (e.g. `MP4/WebM`), **Lossless Remux** (e.g. H.264 in `MKV/MOV/TS/FLV`), or **Preview Transcode + Source-File Lossless Crop** (e.g. 10-bit HEVC, AVI, ProRes). FFmpeg samples source frames sequentially at low resolution for extraction and reports live, cancellable preview-transcode progress. AI requests use native Rust HTTP to bypass browser CORS limits.
 
 ---
 
@@ -37,9 +38,9 @@
 
 1. **Manual Capture** — Open a local video, step frame by frame with `←` / `→`, toggle playback with `Space`, drag to crop (freeform or 8 aspect presets + padding), and press `S` to save. Use **AI Locate** to detect all enabled characters in the current frame.
 2. **Character Library** — Open **AI Extract → Character Library** to create profiles with 1–N reference images, colors, crop hints, and optional dataset trigger prefixes.
-3. **AI Extract & Review** — Choose **Character Library** or **Text Description** mode, configure local pre-screening and optional 3×3 grid scan, and run extraction. Filter candidates and review with `←/→` (navigate), `A` (accept), `D` (reject), and `E` (export ZIP).
-4. **Files & Export** — Choose an output folder in **Files** to write paired `PNG + UTF-8 TXT` files directly into per-character subdirectories with automatic collision avoidance (`(1)`, `(2)`). Desktop mode remembers the selected directory across restarts.
-5. **Gallery** — Browse saved frames filtered by video or character, inspect full previews, and jump back to the exact source frame.
+3. **AI Extract & Review** — Choose **Character Library** or **Text Description** mode, then configure pre-screening and optional crop-only captioning. Filter by review status, role, confidence, or minimum crop side. Use `←/→` to navigate, `A` to accept, `D` to reject, and `E` to export a ZIP. Load the matching source video to re-crop in a restored session.
+4. **Files & Export** — Choose an output folder in **Files** for direct export. When appending, export reuses the role directories tracked by the manifest, keeps distinct roles in separate folders, and avoids overwriting existing pairs. Desktop mode remembers the directory across restarts. For ZIP export, crops are grouped by source filename and 3-second time windows. Given at least 10 groups, export assigns each whole group to `train/` or `val/`. This keeps crops from the same group together, and the sd-scripts config points only to training folders.
+5. **Gallery** — Filter saved crops by video or role, preview them, and jump back to the source frame. Use the quality overview and near-duplicate scan before exporting the current selection as a ZIP.
 
 ---
 
