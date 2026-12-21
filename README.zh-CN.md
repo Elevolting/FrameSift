@@ -98,4 +98,4 @@ npm run tauri:build
 
 ## 许可证
 
-采用 MIT 许可证，详见 [LICENSE](LICENSE)。
+FrameSift 采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](LICENSE)。第 2 条列明了不获授权的 Anthropic 及相关主体。第三方组件沿用各自的许可证。
