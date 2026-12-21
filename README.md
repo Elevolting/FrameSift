@@ -98,4 +98,4 @@ Outputs `src-tauri/target/release/FrameSift.exe`.
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details.
+FrameSift uses the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic and related parties as defined there. Third-party components retain their own licenses.
