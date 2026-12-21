@@ -7,7 +7,7 @@ import type { VideoInput } from './core/runtime';
 import { ACTION_IDS, ACTIONS, createStorage, readConfig, readProtocol, readShortcuts } from './core/storage';
 import { openProject } from './core/project';
 import type { Project } from './core/project';
-import { subfolder } from './core/project-files';
+import { destination } from './core/destinations';
 import type { AppState, Page } from './core/types';
 import { element, errorText, query } from './ui/common';
 import type { App } from './ui/common';
@@ -43,7 +43,7 @@ async function start(root: HTMLElement): Promise<void> {
   let project: Project | null = null;
   if (selected) {
     try {
-      project = await openProject(selected);
+      project = await openProject(selected, false);
       await Promise.all([project.getGallery(), project.getRoles()]);
     } catch (error) {
       startup.textContent = '无法恢复工作区：' + errorText(error instanceof Error ? error : String(error)) + '。';
@@ -69,7 +69,7 @@ async function start(root: HTMLElement): Promise<void> {
   indicator.title = typeof selected === 'string' ? selected : indicator.textContent;
   indicator.onclick = () => go('files');
   const [roles, items, directory] = await Promise.all([storage.getRoles(), storage.getGallery(),
-    project ? subfolder(project.root, 'dataset') : desktop ? readDesktopDirectory() : storage.getDirectory()]);
+    project ? null : desktop ? readDesktopDirectory() : storage.getDirectory()]);
   const state: AppState = { roles, gallery: items, directory: directory ?? null, protocol: readProtocol(), shortcuts: readShortcuts(),
     configs: { openai: readConfig('openai'), gemini: readConfig('gemini') } };
   const sources = new Map<string, VideoInput>();
@@ -110,6 +110,7 @@ async function start(root: HTMLElement): Promise<void> {
 
   const app: App = {
     state, storage, registry, project, go, notice,
+    output: name => project ? destination(project.root, storage, name) : Promise.resolve(state.directory),
     busy: () => bench.busy() || batch.busy() || images.busy() || Boolean(project?.busy()),
     async refreshRoles() {
       state.roles = await storage.getRoles();

@@ -1,4 +1,4 @@
-import { folders, initialize, read, write } from './project-files';
+import { read, resolveRoot, write } from './project-files';
 import type { Root } from './project-files';
 import type { GalleryItem, Role, Source } from './types';
 
@@ -35,17 +35,10 @@ function validate(data: Manifest): void {
   }
 }
 
-export async function newProject(root: Root): Promise<void> {
-  await initialize(root);
-  const manifest: Manifest = { format: 'FrameSift/1', id: crypto.randomUUID(), revision: crypto.randomUUID(),
-    gallery: [], roles: [], sources: [] };
-  await write(root, 'project.json', json(manifest), null);
-}
-
-export async function openProject(root: Root) {
+export async function openProject(workspace: Root, create: boolean) {
+  const root = await resolveRoot(workspace, create);
   if (typeof root !== 'string') {
-    if (await root.queryPermission({ mode: 'readwrite' }) !== 'granted') throw new Error('请重新授权工作区读写权限');
-    for (const name of folders) await root.getDirectoryHandle(name);
+    for (const name of ['sources', 'references', 'captures', 'gallery']) await root.getDirectoryHandle(name);
   }
   let manifest: Manifest = JSON.parse(await (await read(root, 'project.json', 'application/json')).text());
   validate(manifest);
@@ -94,7 +87,7 @@ export async function openProject(root: Root) {
   }
 
   return {
-    root, id: manifest.id, recordSource, store,
+    workspace, root, id: manifest.id, recordSource, store,
     busy: () => busy,
     sourceCount: () => manifest.sources.length,
     async getGallery(): Promise<GalleryItem[]> {

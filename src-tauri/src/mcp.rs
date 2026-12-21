@@ -1,6 +1,6 @@
 use crate::{
     ffmpeg::{local_frame, LocalFrame},
-    fs_export, workspace,
+    fs_export, paths, workspace,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rmcp::{
@@ -29,7 +29,7 @@ struct Preview {
 struct Capture {
     video: PathBuf,
     time: f64,
-    /// Absolute path to a FrameSift project, an empty folder or a new folder.
+    /// Absolute project or media folder. Existing media stays intact; new indexes in populated folders use .framesift/.
     workspace: PathBuf,
     /// Source pixels measured from the top left after rotation.
     x: u32,
@@ -43,34 +43,9 @@ struct Capture {
 }
 
 fn project(path: &Path) -> Result<Value, String> {
-    if !path.is_absolute() {
-        return Err("工作区必须是本机绝对路径".into());
-    }
-    if !path.try_exists().map_err(|e| e.to_string())? {
-        fs::create_dir(path).map_err(|e| format!("创建工作区失败：{e}"))?;
-    }
     let base = workspace::root(path)?;
     let index = workspace::file(&base, "project.json")?;
-    if !index.try_exists().map_err(|e| e.to_string())? {
-        workspace::workspace_init(path.to_owned())?;
-        let empty = json!({"format":"FrameSift/1","id":Uuid::new_v4().to_string(),
-            "revision":Uuid::new_v4().to_string(),"roles":[],"sources":[],"gallery":[]});
-        workspace::save(
-            path,
-            "project.json".into(),
-            empty.to_string().as_bytes(),
-            None,
-        )?;
-        return Ok(empty);
-    }
-    for name in [
-        "dataset",
-        "exports",
-        "gallery",
-        "sources",
-        "captures",
-        "references",
-    ] {
+    for name in ["gallery", "sources", "captures", "references"] {
         workspace::folder(&base, name)?;
     }
     let doc: Value = serde_json::from_slice(&fs::read(index).map_err(|e| e.to_string())?)
@@ -98,7 +73,18 @@ fn capture(input: Capture) -> Result<Value, String> {
         input.time,
         Some([input.x, input.y, input.width, input.height]),
     )?;
-    let path = &input.workspace;
+    if !input.workspace.is_absolute() {
+        return Err("工作区必须是绝对路径".into());
+    }
+    if !input.workspace.try_exists().map_err(|e| e.to_string())? {
+        fs::create_dir(&input.workspace).map_err(|e| format!("创建工作区失败：{e}"))?;
+    }
+    let data = paths::workspace_resolve(input.workspace.clone(), true)?;
+    let path = &data;
+    let output = paths::workspace_paths(data.clone(), None)?;
+    paths::ensure(path, &output.dataset, "dataset")?;
+    paths::ensure(path, &output.exports, "exports")?;
+    paths::ensure(path, &output.cache, "cache")?;
     let mut doc = project(path)?;
     let rev = doc["revision"].as_str().ok_or("缺少项目版本")?.to_owned();
     let id = Uuid::new_v4().to_string();
@@ -145,20 +131,34 @@ fn capture(input: Capture) -> Result<Value, String> {
             .as_slice(),
         Some(rev),
     )?;
-    let destination = json!({"directory":path.join("dataset"),"role":input.label,"stem":format!("frame_{now}"),
+    let destination = json!({"directory":output.dataset,"role":input.label,"stem":format!("frame_{now}"),
         "caption":input.caption,"manifest":{"role":input.label,"role_id":null,"source_name":name,"source_path":input.video,
         "time":input.time,"pts":frame.pts,"width":w,"height":h,"original_box":bbox,"final_box":bbox,
         "crop_path":"direct","edited":false,"uncertain":false,"created_at":now}});
     let pair = fs_export::export_local(destination.clone(), &frame.png)
         .map_err(|e| format!("已存入图库 {id}，训练集写入失败：{e}"))?;
-    let zip = fs_export::single_archive(destination, &frame.png)
+    let zip = fs_export::single_archive(&output.cache, destination, &frame.png)
         .map_err(|e| format!("已写入图库和训练集，打包失败：{e}"))?;
-    let archive = format!("exports/{id}.zip");
-    workspace::save(path, archive.clone(), &zip, None)
+    let archive = format!("{id}.zip");
+    workspace::save(&output.exports, archive.clone(), &zip, None)
         .map_err(|e| format!("已写入图库和训练集，ZIP 写入失败：{e}"))?;
     Ok(
-        json!({"workspace":path,"image":file,"dataset":pair,"archive":archive,"pts":frame.pts,"rect":frame.rect}),
+        json!({"workspace":input.workspace,"data":path,"image":path.join(file),"dataset":pair,"archive":output.exports.join(archive),"cache":output.cache,"pts":frame.pts,"rect":frame.rect}),
     )
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct DirectoryRequest {
+    /// Absolute path to an existing source folder or project.
+    workspace: PathBuf,
+    /// Supply to initialize or update settings. Omit to inspect an existing project.
+    update: Option<paths::Update>,
+}
+
+fn directories(request: DirectoryRequest) -> Result<Value, String> {
+    let data = paths::workspace_resolve(request.workspace.clone(), request.update.is_some())?;
+    let output = paths::workspace_paths(data.clone(), request.update)?;
+    Ok(json!({"workspace":request.workspace,"data":data,"paths":output}))
 }
 
 #[derive(Clone)]
@@ -168,6 +168,18 @@ struct FrameSift {
 
 #[tool_router]
 impl FrameSift {
+    #[tool(
+        description = "Inspect a project or configure local dataset, exports (ZIP) and cache folders. Pass update={} to initialize an existing media directory. Use update.reset to reset one folder. Never moves prior files."
+    )]
+    async fn workspace_paths(
+        &self,
+        Parameters(request): Parameters<DirectoryRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match directories(request) {
+            Ok(info) => Ok(CallToolResult::success(vec![ContentBlock::json(info)?])),
+            Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(e)])),
+        }
+    }
     #[tool(
         description = "Read one local video frame without opening the desktop UI. Inspect it before selecting a crop in source pixels."
     )]

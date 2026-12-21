@@ -123,6 +123,9 @@ export async function createStorage(project: Project | null) {
     writeGallery: (items: readonly GalleryItem[], folder: 'captures' | 'gallery') =>
       project ? project.store(items, folder) : writeGallery(items),
     deleteGallery: (id: string) => project ? project.deleteGallery(id) : transact('gallery', 'readwrite', store => store.delete(id)),
+    output: (name: string) => transact<Directory | undefined>('files', 'readonly', store => store.get('output:' + name)),
+    setOutput: (name: string, dir: Directory) => transact('files', 'readwrite', store => store.put(dir, 'output:' + name)),
+    resetOutput: (name: string) => transact('files', 'readwrite', store => store.delete('output:' + name)),
     getDirectory: () => transact<Directory | undefined>('files', 'readonly', store => store.get('directory')),
     putDirectory: (directory: Directory) => transact('files', 'readwrite', store => store.put(directory, 'directory')),
     resetDirectory: () => transact('files', 'readwrite', store => store.delete('directory')),

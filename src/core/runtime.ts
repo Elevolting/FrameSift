@@ -71,7 +71,7 @@ const FFMPEG_DIRECTORY = 'framesift.desktop.ffmpegDirectory';
 const EXPORT_DIRECTORY = 'framesift.desktop.exportDirectory';
 const VIDEO_FILTER = ['mp4', 'mkv', 'mov', 'avi', 'flv', 'ts', 'm2ts', 'wmv', 'webm', 'm4v', 'mpg', 'mpeg', 'ogv', 'asf', 'vob', 'mts', '3gp', 'mxf', 'rm', 'rmvb'];
 
-export async function native<T>(command: string, args: Record<string, string | number | null | object> | ArrayBuffer): Promise<T> {
+export async function native<T>(command: string, args: Record<string, string | number | boolean | null | object> | ArrayBuffer): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (error) {
@@ -132,9 +132,9 @@ export function detectFfmpeg(directory: string): Promise<Detection> {
   return native('detect_ffmpeg', { directory: directory.trim() || null });
 }
 
-export async function prepareDesktopVideo(path: string, onStrategy: (strategy: VideoResult['strategy']) => void,
+export async function prepareDesktopVideo(path: string, workspace: string | null, onStrategy: (strategy: VideoResult['strategy']) => void,
   jobId?: string, onProgress?: (percent: number) => void): Promise<PreparedVideo> {
-  const video = await native<VideoResult>('prepare_video', { path, ffmpegDirectory: readFfmpegDirectory() || null,
+  const video = await native<VideoResult>('prepare_video', { path, workspace, ffmpegDirectory: readFfmpegDirectory() || null,
     progress: new Channel(onStrategy), jobId: jobId ?? null, percentProgress: onProgress ? new Channel(onProgress) : null });
   if (!video || typeof video.id !== 'string' || typeof video.originalPath !== 'string' || typeof video.playablePath !== 'string' ||
       !['direct', 'remux', 'transcode'].includes(video.strategy) ||

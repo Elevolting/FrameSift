@@ -57,14 +57,15 @@
 
 Drag from a fixed anchor, move inside the box or resize with eight handles. A dashed outline shows padding. Manual selections persist across frames by default and can be locked. Changing videos clears the selection.
 
-In Files, choose an empty folder for a new project or open one containing `project.json`. Manual captures, reviewed gallery images and role references live in `captures/`, `gallery/` and `references/`. The `sources/` folder records video origins without copying videos. Removing a gallery record keeps its original file. The local library remains available and review progress stays on this device per project. Browser projects require directory access.
+In Files, select an empty folder, an existing media folder or a project. New projects in populated folders use a dedicated `.framesift/` subfolder. Empty folders and existing projects keep the original layout. Videos are not imported automatically. Manual captures, reviewed gallery images and role references live in `captures/`, `gallery/` and `references/`. The `sources/` folder records video origins without copying videos. Removing a gallery record keeps its original file. The local library remains available and review progress stays on this device per project. Browser projects require directory access.
 
-Export the filtered gallery or reviewed selection to `dataset/` or save ZIP files in `exports/`. Check manifests for local source paths before sharing.
+Configure separate dataset, ZIP and cache destinations in Files. Defaults are `dataset/`, `exports/` and `cache/` under the project data folder. The desktop app and MCP share local preferences per project. Changes do not move prior files. Reload the video to use a new cache for transcoding and batch crops. MCP uses it for ZIP staging. Browsers manage their own cache and allow custom export folders. Check manifests for local source paths before sharing.
 
 To use the desktop executable as a local stdio MCP server, set the command to its absolute path and arguments to `["--mcp"]`. FFmpeg and FFprobe must be discoverable. No window opens.
 
 - `preview_frame` takes an absolute local `video` path and `time` in seconds. The calling vision model can inspect the returned frame, dimensions and PTS.
-- `crop_export` also takes an absolute `workspace` path (new, empty or existing project), `x`, `y`, `width`, `height` in rotated source pixels from the top left, `label` and `caption`. Each call adds one gallery image, a dataset PNG/TXT pair, manifest and training configuration, plus a single-sample ZIP. Reopen an active desktop project to see external writes.
+- `workspace_paths` inspects a `workspace`. Pass `update: {}` to initialize an existing media folder. Specify absolute existing directories as `dataset`, `exports` or `cache` in `update`, or pass `update: {"reset":"cache"}` to reset one destination.
+- `crop_export` also takes an absolute `workspace` path (media folder or project), `x`, `y`, `width`, `height` in rotated source pixels from the top left, `label` and `caption`. Each call adds one gallery image, a dataset PNG/TXT pair, manifest and training configuration, plus a single-sample ZIP. Reopen an active desktop project to see external writes.
 
 ## Development & Build
 

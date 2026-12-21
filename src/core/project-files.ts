@@ -3,17 +3,35 @@ import type { Directory } from './types';
 
 export type Root = string | Directory;
 export const folders = ['sources', 'references', 'captures', 'gallery', 'dataset', 'exports'] as const;
-export type Folder = typeof folders[number];
+export type Output = 'dataset' | 'exports';
 
-export async function initialize(root: Root): Promise<void> {
-  if (typeof root === 'string') return native<void>('workspace_init', { directory: root });
+async function entries(root: Directory): Promise<Set<string>> {
   const listing = root as Directory & { keys(): AsyncIterableIterator<string> };
-  if (!(await listing.keys().next()).done) throw new Error('新项目需要空目录，已有项目请用「打开工作区」');
-  for (const name of folders) await root.getDirectoryHandle(name, { create: true });
+  const names = new Set<string>();
+  for await (const key of listing.keys()) {
+    names.add(key);
+    if (names.has('project.json') && names.has('.framesift')) break;
+  }
+  return names;
 }
 
-export async function subfolder(root: Root, child: Folder): Promise<Root> {
-  return typeof root === 'string' ? root + '\\' + child : await root.getDirectoryHandle(child) as Directory;
+export async function resolveRoot(directory: Root, create: boolean): Promise<Root> {
+  if (typeof directory === 'string') return native<string>('workspace_resolve', { directory, create });
+  if (await directory.queryPermission({ mode: 'readwrite' }) !== 'granted') throw new Error('请重新授权工作区读写权限');
+  const names = await entries(directory);
+  if (names.has('project.json')) {
+    const data = await (await directory.getFileHandle('project.json')).getFile();
+    const content = await data.text();
+    if (/"format"\s*:\s*"FrameSift\/1"/.test(content)) return directory;
+  }
+  if (names.has('.framesift')) return await directory.getDirectoryHandle('.framesift') as Directory;
+  if (!create) throw new Error('找不到项目，请重新选择工作区');
+  const root = names.size ? await directory.getDirectoryHandle('.framesift', { create: true }) as Directory : directory;
+  for (const name of folders) await root.getDirectoryHandle(name, { create: true });
+  const manifest = { format: 'FrameSift/1', id: crypto.randomUUID(), revision: crypto.randomUUID(),
+    gallery: [], roles: [], sources: [] };
+  await write(root, 'project.json', new Blob([JSON.stringify(manifest)]), null);
+  return root;
 }
 
 async function location(root: Directory, key: string): Promise<[FileSystemDirectoryHandle, string]> {

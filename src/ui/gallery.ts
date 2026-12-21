@@ -61,7 +61,7 @@ export function gallery(root: HTMLElement, app: App) {
           <label class="field">视频范围<select id="gallery-source"><option value="">全部视频</option></select></label>
           <label class="field">角色<select id="gallery-role"><option value="">全部角色</option></select></label>
         </div>
-        <div class="row"><span id="gallery-count" class="mono muted"></span><button type="button" class="btn plum" id="gallery-folder">${app.project ? '写入 dataset/' : '导出到目录'}</button><button type="button" class="btn ink" id="gallery-zip">${icon('save')}${app.project ? 'ZIP → exports/' : '导出当前筛选 ZIP'}</button></div>
+        <div class="row"><span id="gallery-count" class="mono muted"></span><button type="button" class="btn plum" id="gallery-folder">${app.project ? '写入数据集' : '导出到目录'}</button><button type="button" class="btn ink" id="gallery-zip">${icon('save')}${app.project ? '导出 ZIP' : '导出当前筛选 ZIP'}</button></div>
       </header>
       <section class="gallery-quality" aria-labelledby="gallery-quality-title">
         <h2 id="gallery-quality-title">数据集质量与平衡概览</h2>
@@ -343,8 +343,8 @@ export function gallery(root: HTMLElement, app: App) {
       finally { exporting = false; folder.disabled = zip.disabled = !items.length; }
     });
   }
-  zip.onclick = () => exportSelection(list => exportZip(list, app.project), app.project ? 'exports/' : 'ZIP');
-  folder.onclick = () => exportSelection(list => exportFolder(app.state.directory, list), app.project ? 'dataset/' : '本地目录');
+  zip.onclick = () => exportSelection(async list => exportZip(list, app.project ? await app.output('exports') : null), app.project ? 'ZIP 导出目录' : 'ZIP');
+  folder.onclick = () => exportSelection(async list => exportFolder(await app.output('dataset'), list), app.project ? '数据集目录' : '本地目录');
   modal.onclose = () => {
     if (modal.open) return;
     clearURLs(previewURLs);

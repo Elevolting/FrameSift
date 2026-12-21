@@ -4,6 +4,7 @@ mod ffmpeg;
 mod fs_export;
 mod http;
 mod mcp;
+mod paths;
 mod workspace;
 
 use tauri::{Manager, RunEvent};
@@ -35,7 +36,9 @@ fn main() {
             http::ai_http_post,
             http::cancel_ai_http_post,
             fs_export::export_frame_pair,
-            workspace::workspace_init,
+            paths::workspace_resolve,
+            paths::workspace_paths,
+            paths::workspace_destination,
             workspace::workspace_read,
             workspace::workspace_write,
             workspace::workspace_open,

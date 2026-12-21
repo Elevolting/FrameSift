@@ -37,7 +37,12 @@ pub(crate) fn folder(base: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn file(base: &Path, key: &str) -> Result<PathBuf, String> {
-    let path = if key == "project.json" {
+    let path = if let Some(stem) = key.strip_suffix(".zip").filter(|s| !s.contains('/')) {
+        if !(32..=80).contains(&stem.len()) || !stem.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
+            return Err("ZIP 文件名无效".into());
+        }
+        base.join(key)
+    } else if key == "project.json" {
         base.join(key)
     } else {
         let (dir, name) = key.split_once('/').ok_or("项目路径不合法")?;
@@ -63,7 +68,6 @@ pub(crate) fn file(base: &Path, key: &str) -> Result<PathBuf, String> {
     }
 }
 
-#[tauri::command]
 pub(crate) fn workspace_init(directory: PathBuf) -> Result<(), String> {
     let base = root(&directory)?;
     if fs::read_dir(&base)
@@ -71,7 +75,7 @@ pub(crate) fn workspace_init(directory: PathBuf) -> Result<(), String> {
         .next()
         .is_some()
     {
-        return Err("请为新项目选择空文件夹，已有项目请用「打开工作区」".into());
+        return Err("工作区内部数据目录已被占用，未覆盖任何文件".into());
     }
     for name in FOLDERS {
         fs::create_dir(base.join(name)).map_err(|e| format!("创建 {name} 失败：{e}"))?;
@@ -100,7 +104,7 @@ pub(crate) fn workspace_open(directory: PathBuf, child: String) -> Result<(), St
 pub(crate) async fn workspace_read(directory: PathBuf, key: String) -> Result<Response, String> {
     let base = root(&directory)?;
     if key == "project.json" {
-        for name in FOLDERS {
+        for name in ["sources", "captures", "gallery", "references"] {
             folder(&base, name)?;
         }
     }

@@ -530,8 +530,17 @@ fn export(destination: Destination, png: &[u8]) -> Result<FramePair, ExportError
 
     let manifest_path = root.join(MANIFEST_NAME);
     let config_path = root.join(DATASET_CONFIG_NAME);
-    regular_file_exists(&config_path)?;
+    let has_config = regular_file_exists(&config_path)?;
     let (mut manifest, mut dataset) = stage_manifest(&root, &manifest_path)?;
+    if has_config {
+        let existing = fs::read_to_string(&config_path)
+            .map_err(|e| io_error("读取训练配置", &config_path, e))?;
+        if !manifest_path.is_file() || existing.replace("\r\n", "\n") != build_dataset_config(&dataset)? {
+            return Err(ExportError::Invalid(format!(
+                "已有自定义配置 {}，请另选训练集导出目录，未覆盖原文件", config_path.display()
+            )));
+        }
+    }
     let mut pairs = Vec::with_capacity(frames.len());
     let mut pair_error = None;
     for (frame, png) in frames {
@@ -612,9 +621,9 @@ pub(crate) fn export_local(request: serde_json::Value, png: &[u8]) -> Result<Fra
     export(destination, png).map_err(|e| e.to_string())
 }
 
-pub(crate) fn single_archive(mut request: serde_json::Value, png: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+pub(crate) fn single_archive(cache: &Path, mut request: serde_json::Value, png: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     use zip::{ZipWriter, write::SimpleFileOptions, CompressionMethod};
-    let stage = tempfile::tempdir()?;
+    let stage = tempfile::Builder::new().prefix("framesift-zip-").tempdir_in(cache)?;
     request["directory"] = serde_json::json!(stage.path());
     let pair = export_local(request, png)?;
     let mut zip = ZipWriter::new(io::Cursor::new(Vec::new()));
