@@ -130,3 +130,8 @@
 #recent-projects button { justify-content: flex-start; height: auto; }
 #project-panel .directory-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 @media (max-width: 960px) { .project-layout { grid-template-columns: minmax(0, 1fr); } }
+
+.destination-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding-block: 12px; border-top: 1px solid var(--line-soft); }
+.destination-row > .stack { flex: 1 1 250px; min-width: 0; }
+.destination-row span, #project-data { overflow-wrap: anywhere; }

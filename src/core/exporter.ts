@@ -214,7 +214,7 @@ export function download(blob: Blob, name: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 15000);
 }
 
-export async function exportZip(items: readonly GalleryItem[], project: import('./project').Project | null): Promise<void> {
+export async function exportZip(items: readonly GalleryItem[], directory: Directory | string | null): Promise<void> {
   const zip = new JSZip();
   const used = new Set<string>();
   const entries: SerializedManifestEntry[] = [];
@@ -232,7 +232,7 @@ export async function exportZip(items: readonly GalleryItem[], project: import('
   zip.file(MANIFEST_NAME, serializeManifestJsonl(entries));
   zip.file(DATASET_CONFIG_NAME, buildBalancedSdScriptsToml(entries, '.', MAX_CONCEPT_REPEATS));
   const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
-  if (project) await write(project.root, 'exports/' + Date.now() + '-' + crypto.randomUUID() + '.zip', blob, null);
+  if (directory) await write(directory, Date.now() + '-' + crypto.randomUUID() + '.zip', blob, null);
   else download(blob, 'FrameSift-dataset.zip');
 }
 
@@ -313,6 +313,12 @@ export async function exportDirectory(root: Directory, items: readonly GalleryIt
   const write = async (): Promise<void> => {
     const entries = await readManifest(root);
     const existingConfig = await existingExportFile(root, DATASET_CONFIG_NAME);
+    if (existingConfig) {
+      const text = await (await existingConfig.getFile()).text();
+      if (!entries.length || text.replace(/\r\n/g, '\n') !== buildDatasetConfig(entries, '.', MAX_CONCEPT_REPEATS)) {
+        throw new Error('目录中已有自定义 dataset_config.toml，请另选训练集导出目录，未覆盖原文件');
+      }
+    }
     const names = await listNames(root);
     names.add(MANIFEST_NAME);
     names.add(DATASET_CONFIG_NAME);

@@ -342,7 +342,7 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
           <div class="panel-body stack">
             <label class="field">导出最小边长（px）<input type="number" id="export-min-side" min="0" max="8192" step="1" value="0"></label>
             <label class="field">保存方式<select id="export-kind">
-              <option value="zip">${app.project ? "ZIP → exports/" : "下载 ZIP"}</option><option value="folder">${app.project ? "写入 dataset/" : "写入目录"}</option><option value="gallery">存入图库</option>
+              <option value="zip">${app.project ? "导出 ZIP" : "下载 ZIP"}</option><option value="folder">${app.project ? "写入数据集" : "写入目录"}</option><option value="gallery">存入图库</option>
             </select></label>
             <div class="export-actions" role="group" aria-label="导出范围">
               <button type="button" class="btn ink" id="export-filtered"></button>
@@ -1103,8 +1103,8 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
       const pendingSave = captionTimer === null ? lastSave : persistReview();
       if (pendingSave) await pendingSave;
       if (kind === 'gallery') await app.saveGallery(items, 'gallery');
-      else if (kind === 'zip') await exportZip(items, app.project);
-      else await exportFolder(app.state.directory, items);
+      else if (kind === 'zip') await exportZip(items, app.project ? await app.output('exports') : null);
+      else await exportFolder(await app.output('dataset'), items);
       app.notice(`已${kind === 'gallery' ? '存入图库' : '导出'} ${items.length} 张裁剪`, 'ok');
     } finally {
       exporting = false;

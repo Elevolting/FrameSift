@@ -301,7 +301,7 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
       onSource(null);
       if (prior && !(prior instanceof File)) await release(prior);
       if (!isCurrentLoad()) return;
-      const nextPlayback = input instanceof File ? input : await prepareDesktopVideo(input.path, strategy => {
+      const nextPlayback = input instanceof File ? input : await prepareDesktopVideo(input.path, typeof app.project?.root === 'string' ? app.project.root : null, strategy => {
         if (!isCurrentLoad() || seeking) return;
         prepareLabel = STRATEGY_PROGRESS[strategy];
         renderPrepare(prepareLabel, percent);

@@ -10,6 +10,7 @@ export interface App {
   storage: Storage;
   registry: Storage;
   project: import('../core/project').Project | null;
+  output(name: import('../core/project-files').Output): Promise<AppState['directory']>;
   busy(): boolean;
   go(page: Page): void;
   notice(message: string, kind: 'ok' | 'error' | 'info'): void;

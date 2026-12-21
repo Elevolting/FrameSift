@@ -863,6 +863,7 @@ fn prepare(
     job: &VideoJob,
     path: PathBuf,
     ffmpeg_directory: Option<&Path>,
+    cache_directory: Option<&Path>,
     progress: Channel<Strategy>,
     percent_progress: Option<Channel<u8>>,
 ) -> Result<PreparedVideo, VideoError> {
@@ -890,6 +891,7 @@ fn prepare(
             .as_ref()
             .ok_or_else(|| VideoError::Invalid("视频缓存会话已关闭".into()))?
             .path();
+        let root = cache_directory.unwrap_or(root);
         tempfile::Builder::new()
             .prefix("video-")
             .tempdir_in(root)
@@ -1020,6 +1022,7 @@ pub(crate) async fn prepare_video(
     app: AppHandle,
     path: PathBuf,
     ffmpeg_directory: Option<PathBuf>,
+    workspace: Option<PathBuf>,
     progress: Channel<Strategy>,
     job_id: Option<String>,
     percent_progress: Option<JavaScriptChannelId>,
@@ -1027,11 +1030,14 @@ pub(crate) async fn prepare_video(
 ) -> Result<PreparedVideo, String> {
     let percent_progress = percent_progress.map(|id| id.channel_on(webview));
     run_video_job(app, job_id, move |app, job| {
+        let cache = workspace.map(|dir| crate::paths::workspace_destination(dir, "cache".into()))
+            .transpose().map_err(VideoError::Invalid)?;
         prepare(
             app,
             job,
             path,
             ffmpeg_directory.as_deref(),
+            cache.as_deref(),
             progress,
             percent_progress,
         )
@@ -1271,7 +1277,7 @@ pub(crate) fn local_frame(path: &Path, time: f64, rect: Option<[u32; 4]>) -> Res
         || u64::from(y) + u64::from(h) > u64::from(height) {
         return Err(format!("选框超出 {width} × {height} 的源帧"));
     }
-    let source = CropSource { path: path.to_owned(), ffmpeg_path: engine.ffmpeg_path,
+    let source = CropSource { cache: None, path: path.to_owned(), ffmpeg_path: engine.ffmpeg_path,
         metadata, strategy: Strategy::Direct, playback_start: 0.0 };
     let frame = crop_source(&source, time, Crop { x, y, width: w, height: h }, None)
         .map_err(|e| e.to_string())?;
@@ -1280,6 +1286,7 @@ pub(crate) fn local_frame(path: &Path, time: f64, rect: Option<[u32; 4]>) -> Res
 }
 
 struct CropSource {
+    cache: Option<PathBuf>,
     path: PathBuf,
     ffmpeg_path: PathBuf,
     metadata: Metadata,
@@ -1289,6 +1296,7 @@ struct CropSource {
 
 fn crop_source_snapshot(video: &ActiveVideo) -> CropSource {
     CropSource {
+        cache: Some(video.directory.path().to_owned()),
         path: video.original.clone(),
         ffmpeg_path: video.engine.ffmpeg_path.clone(),
         metadata: video.metadata.clone(),
@@ -1663,10 +1671,11 @@ fn crop_source_batch(
         .iter()
         .map(|crop| map_crop(*crop, display_size, metadata))
         .collect::<Result<Vec<_>, _>>()?;
+    let cache = source.cache.as_deref().ok_or_else(|| VideoError::Invalid("缺少批量裁剪缓存目录".into()))?;
     let directory = tempfile::Builder::new()
         .prefix("framesift-crop-")
-        .tempdir()
-        .map_err(|error| io_error("创建批量裁剪缓存目录", &env::temp_dir(), error))?;
+        .tempdir_in(cache)
+        .map_err(|error| io_error("创建批量裁剪缓存目录", cache, error))?;
     let outputs: Vec<_> = (0..crops.len())
         .map(|index| directory.path().join(format!("{index}.png")))
         .collect();
