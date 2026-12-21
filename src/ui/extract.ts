@@ -2,7 +2,7 @@ import { icon } from '../brand/logo';
 import { createVisionClient, VisionHTTPError } from '../core/ai-client';
 import type { CaptionStyle, VisionTarget } from '../core/ai-client';
 import { clamp, fitCrop, fromBox, fullFrame, RATIOS } from '../core/crop-math';
-import { datasetItems, exportDesktopDirectory, exportDirectory, exportZip } from '../core/exporter';
+import { datasetItems, exportFolder, exportZip } from '../core/exporter';
 import { cancelVideoJob, desktop, sampleVideoFrames } from '../core/runtime';
 import type { Action, Box, CropProvenance, FilterFunnelStats, GalleryItem, Point, Ratio, Rect, ReviewRow, ReviewSession, ReviewStatus, Role, Size } from '../core/types';
 import { createDecoder, measureFrame, previewFrame, selectFramesAdaptive, selectFramesWithStats } from '../core/video';
@@ -342,7 +342,7 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
           <div class="panel-body stack">
             <label class="field">导出最小边长（px）<input type="number" id="export-min-side" min="0" max="8192" step="1" value="0"></label>
             <label class="field">保存方式<select id="export-kind">
-              <option value="zip">下载 ZIP</option><option value="folder">写入目录</option><option value="gallery">存入图库</option>
+              <option value="zip">${app.project ? "ZIP → exports/" : "下载 ZIP"}</option><option value="folder">${app.project ? "写入 dataset/" : "写入目录"}</option><option value="gallery">存入图库</option>
             </select></label>
             <div class="export-actions" role="group" aria-label="导出范围">
               <button type="button" class="btn ink" id="export-filtered"></button>
@@ -1102,13 +1102,9 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
     try {
       const pendingSave = captionTimer === null ? lastSave : persistReview();
       if (pendingSave) await pendingSave;
-      if (kind === 'gallery') await app.saveGallery(items);
-      else if (kind === 'zip') await exportZip(items);
-      else {
-        if (!app.state.directory) throw new Error('请先在「文件」中选择本地保存目录');
-        if (typeof app.state.directory === 'string') await exportDesktopDirectory(app.state.directory, items);
-        else await exportDirectory(app.state.directory, items);
-      }
+      if (kind === 'gallery') await app.saveGallery(items, 'gallery');
+      else if (kind === 'zip') await exportZip(items, app.project);
+      else await exportFolder(app.state.directory, items);
       app.notice(`已${kind === 'gallery' ? '存入图库' : '导出'} ${items.length} 张裁剪`, 'ok');
     } finally {
       exporting = false;
@@ -1227,7 +1223,7 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
     savedSessions = await app.storage.getReviewSessions();
     updateRestoreChoices(null);
   });
-  return { refresh: () => { render(); refresh(); }, shortcut, setSource: (video: SelectedVideo | null) => {
+  return { busy: () => exporting || sessionLocked(), refresh: () => { render(); refresh(); }, shortcut, setSource: (video: SelectedVideo | null) => {
     if (source === video) return;
     source = video;
     previewId = undefined;

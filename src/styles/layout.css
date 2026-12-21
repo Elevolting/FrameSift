@@ -121,3 +121,12 @@
   .gallery-quality-columns { grid-template-columns: minmax(0, 1fr); }
   .file-mode { display: none; }
 }
+
+.header-state { max-width: 100%; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.project-layout { display: grid; gap: 20px; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; }
+#project-panel { grid-column: 1 / -1; max-width: 850px; }
+.project-layout:has(#legacy-output:not([hidden])) #project-panel { grid-column: auto; }
+#project-path, #folder-name, #recent-projects button { overflow-wrap: anywhere; white-space: normal; text-align: left; }
+#recent-projects button { justify-content: flex-start; height: auto; }
+#project-panel .directory-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+@media (max-width: 960px) { .project-layout { grid-template-columns: minmax(0, 1fr); } }

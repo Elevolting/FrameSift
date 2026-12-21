@@ -27,6 +27,7 @@
   font-variant-numeric: tabular-nums;
 }
 * { box-sizing: border-box; }
+html { scrollbar-gutter: stable; }
 body { margin: 0; min-width: 320px; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }

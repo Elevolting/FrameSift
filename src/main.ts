@@ -5,6 +5,9 @@ import { brandLogo, installFavicon } from './brand/logo';
 import { desktop, readDesktopDirectory } from './core/runtime';
 import type { VideoInput } from './core/runtime';
 import { ACTION_IDS, ACTIONS, createStorage, readConfig, readProtocol, readShortcuts } from './core/storage';
+import { openProject } from './core/project';
+import type { Project } from './core/project';
+import { subfolder } from './core/project-files';
 import type { AppState, Page } from './core/types';
 import { element, errorText, query } from './ui/common';
 import type { App } from './ui/common';
@@ -34,9 +37,39 @@ async function start(root: HTMLElement): Promise<void> {
     </main>
     <div class="notifications" id="notifications" aria-live="polite"></div>`;
   const startup = query(root, '#startup');
-  const storage = await createStorage();
+  const registry = await createStorage(null);
+  const projects = await registry.projects();
+  const selected = projects?.active;
+  let project: Project | null = null;
+  if (selected) {
+    try {
+      project = await openProject(selected);
+      await Promise.all([project.getGallery(), project.getRoles()]);
+    } catch (error) {
+      startup.textContent = '无法恢复工作区：' + errorText(error instanceof Error ? error : String(error)) + '。';
+      const retry = element('button', 'btn plum', '重新授权并打开');
+      retry.id = 'project-retry';
+      retry.onclick = async () => {
+        if (typeof selected !== 'string' && await selected.requestPermission({ mode: 'readwrite' }) !== 'granted') return;
+        location.reload();
+      };
+      const back = element('button', 'btn', '返回本机图库');
+      back.id = 'project-recover';
+      back.onclick = async () => {
+        await registry.setProjects({ active: null, recent: projects.recent });
+        location.reload();
+      };
+      startup.append(retry, back);
+      return;
+    }
+  }
+  const storage = project ? await createStorage(project) : registry;
+  const indicator = query(root, '.header-state');
+  indicator.textContent = selected ? '工作区 · ' + (typeof selected === 'string' ? selected.split(/[\\/]/).pop() : selected.name) : '本机图库';
+  indicator.title = typeof selected === 'string' ? selected : indicator.textContent;
+  indicator.onclick = () => go('files');
   const [roles, items, directory] = await Promise.all([storage.getRoles(), storage.getGallery(),
-    desktop ? readDesktopDirectory() : storage.getDirectory()]);
+    project ? subfolder(project.root, 'dataset') : desktop ? readDesktopDirectory() : storage.getDirectory()]);
   const state: AppState = { roles, gallery: items, directory: directory ?? null, protocol: readProtocol(), shortcuts: readShortcuts(),
     configs: { openai: readConfig('openai'), gemini: readConfig('gemini') } };
   const sources = new Map<string, VideoInput>();
@@ -76,14 +109,15 @@ async function start(root: HTMLElement): Promise<void> {
   }
 
   const app: App = {
-    state, storage, go, notice,
+    state, storage, registry, project, go, notice,
+    busy: () => bench.busy() || batch.busy() || images.busy() || Boolean(project?.busy()),
     async refreshRoles() {
       state.roles = await storage.getRoles();
       bench.refresh();
       batch.refresh();
     },
-    async saveGallery(list) {
-      await storage.writeGallery(list);
+    async saveGallery(list, folder) {
+      await storage.writeGallery(list, folder);
       await app.refreshGallery();
     },
     async refreshGallery() {

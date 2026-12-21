@@ -8,10 +8,13 @@ import { capture, imageBlob } from '../core/video';
 export interface App {
   state: AppState;
   storage: Storage;
+  registry: Storage;
+  project: import('../core/project').Project | null;
+  busy(): boolean;
   go(page: Page): void;
   notice(message: string, kind: 'ok' | 'error' | 'info'): void;
   refreshRoles(): Promise<void>;
-  saveGallery(items: readonly GalleryItem[]): Promise<void>;
+  saveGallery(items: readonly GalleryItem[], folder: 'captures' | 'gallery'): Promise<void>;
   refreshGallery(): Promise<void>;
   openSource(source: Source, time: number): Promise<void>;
 }

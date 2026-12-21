@@ -1,3 +1,4 @@
+import { write } from './project-files';
 import JSZip from 'jszip';
 import { writeDesktopPair } from './runtime';
 import type { Directory, ExportManifestEntry, GalleryItem, Json } from './types';
@@ -213,7 +214,7 @@ export function download(blob: Blob, name: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 15000);
 }
 
-export async function exportZip(items: readonly GalleryItem[]): Promise<void> {
+export async function exportZip(items: readonly GalleryItem[], project: import('./project').Project | null): Promise<void> {
   const zip = new JSZip();
   const used = new Set<string>();
   const entries: SerializedManifestEntry[] = [];
@@ -230,7 +231,9 @@ export async function exportZip(items: readonly GalleryItem[]): Promise<void> {
   }
   zip.file(MANIFEST_NAME, serializeManifestJsonl(entries));
   zip.file(DATASET_CONFIG_NAME, buildBalancedSdScriptsToml(entries, '.', MAX_CONCEPT_REPEATS));
-  download(await zip.generateAsync({ type: 'blob', compression: 'STORE' }), 'FrameSift-dataset.zip');
+  const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+  if (project) await write(project.root, 'exports/' + Date.now() + '-' + crypto.randomUUID() + '.zip', blob, null);
+  else download(blob, 'FrameSift-dataset.zip');
 }
 
 async function listNames(directory: FileSystemDirectoryHandle): Promise<Set<string>> {
@@ -295,6 +298,12 @@ async function readManifest(root: Directory): Promise<DatasetEntry[]> {
     const entry = { file_name, role, role_id };
     return [split === undefined ? entry : { ...entry, split }];
   });
+}
+
+export async function exportFolder(root: Directory | string | null, items: readonly GalleryItem[]): Promise<void> {
+  if (!root) throw new Error('请先在「文件」新建工作区，或选择输出目录');
+  if (typeof root === 'string') await exportDesktopDirectory(root, items);
+  else await exportDirectory(root, items);
 }
 
 export async function exportDirectory(root: Directory, items: readonly GalleryItem[]): Promise<void> {

@@ -3,10 +3,19 @@
 mod ffmpeg;
 mod fs_export;
 mod http;
+mod mcp;
+mod workspace;
 
 use tauri::{Manager, RunEvent};
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--mcp")) {
+        if let Err(error) = mcp::serve() {
+            eprintln!("FrameSift MCP: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -26,6 +35,10 @@ fn main() {
             http::ai_http_post,
             http::cancel_ai_http_post,
             fs_export::export_frame_pair,
+            workspace::workspace_init,
+            workspace::workspace_read,
+            workspace::workspace_write,
+            workspace::workspace_open,
         ])
         .build(tauri::generate_context!())
         .expect("FrameSift could not start the desktop application")

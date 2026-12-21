@@ -607,6 +607,29 @@ fn export(destination: Destination, png: &[u8]) -> Result<FramePair, ExportError
         .expect("an export request always contains one or more frames"))
 }
 
+pub(crate) fn export_local(request: serde_json::Value, png: &[u8]) -> Result<FramePair, String> {
+    let destination = serde_json::from_value(request).map_err(|e| format!("导出参数无效：{e}"))?;
+    export(destination, png).map_err(|e| e.to_string())
+}
+
+pub(crate) fn single_archive(mut request: serde_json::Value, png: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    use zip::{ZipWriter, write::SimpleFileOptions, CompressionMethod};
+    let stage = tempfile::tempdir()?;
+    request["directory"] = serde_json::json!(stage.path());
+    let pair = export_local(request, png)?;
+    let mut zip = ZipWriter::new(io::Cursor::new(Vec::new()));
+    for path in [pair.png_path, pair.txt_path, stage.path().join(MANIFEST_NAME), stage.path().join(DATASET_CONFIG_NAME)] {
+        let name = path.strip_prefix(stage.path())?.to_string_lossy().replace('\\', "/");
+        zip.start_file(name, SimpleFileOptions::default().compression_method(CompressionMethod::Stored))?;
+        io::copy(&mut File::open(path)?, &mut zip)?;
+    }
+    Ok(zip.finish()?.into_inner())
+}
+
+pub(crate) fn check_label(label: &str) -> Result<(), String> {
+    component(label, "角色目录").map_err(|e| e.to_string())
+}
+
 fn parse_payload(payload: &[u8]) -> Result<(Destination, &[u8]), ExportError> {
     let invalid = || ExportError::Invalid("导出数据缺少有效的元数据长度或 PNG 字节".into());
     let size = payload
