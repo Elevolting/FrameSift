@@ -134,7 +134,11 @@ kbd, .key-record {
   box-shadow: 0 0 0 1px #0007;
   cursor: pointer;
 }
-.crop-box[data-index="-1"] { pointer-events: none; }
+.crop-box[data-index="-1"] { cursor: move; }
+.crop-surface.locked, .locked .crop-box { cursor: not-allowed; }
+.crop-box[data-index="-2"] { pointer-events: none; border: 1px dashed white; }
+.crop-handle { position: absolute; transform: translate(-50%, -50%); width: 11px; height: 11px;
+  background: white; border: 2px solid var(--purple); border-radius: 3px; z-index: 2; }
 .crop-box[data-active="true"] {
   z-index: 1;
   border-color: var(--purple);

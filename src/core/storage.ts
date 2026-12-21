@@ -1,3 +1,5 @@
+import type { Project } from './project';
+import type { Root } from './project-files';
 import type { Action, AIConfig, Directory, GalleryItem, Json, JsonObject, Protocol, ReviewSession, Role, Shortcuts } from './types';
 
 const PREFIX = 'framesift.';
@@ -71,9 +73,11 @@ export function saveShortcuts(shortcuts: Shortcuts): void {
   localStorage.setItem(PREFIX + 'shortcuts', JSON.stringify(shortcuts));
 }
 
-function openDatabase(): Promise<IDBDatabase> {
+export interface Projects { active: Root | null; recent: Root[] }
+
+function openDatabase(name: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 2);
+    const request = indexedDB.open(name, 2);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains('roles')) db.createObjectStore('roles', { keyPath: 'id' });
@@ -87,8 +91,8 @@ function openDatabase(): Promise<IDBDatabase> {
   });
 }
 
-export async function createStorage() {
-  const db = await openDatabase();
+export async function createStorage(project: Project | null) {
+  const db = await openDatabase(project ? DB_NAME + ':' + project.id : DB_NAME);
 
   function transact<T>(name: string, mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     return new Promise((resolve, reject) => {
@@ -110,12 +114,15 @@ export async function createStorage() {
   }
 
   return {
-    getRoles: () => transact<Role[]>('roles', 'readonly', store => store.getAll()),
-    putRole: (role: Role) => transact('roles', 'readwrite', store => store.put(role)),
-    deleteRole: (id: string) => transact('roles', 'readwrite', store => store.delete(id)),
-    getGallery: () => transact<GalleryItem[]>('gallery', 'readonly', store => store.getAll()),
-    writeGallery,
-    deleteGallery: (id: string) => transact('gallery', 'readwrite', store => store.delete(id)),
+    projects: () => transact<Projects | undefined>('files', 'readonly', store => store.get('projects')),
+    setProjects: (list: Projects) => transact('files', 'readwrite', store => store.put(list, 'projects')),
+    getRoles: () => project ? project.getRoles() : transact<Role[]>('roles', 'readonly', store => store.getAll()),
+    putRole: (role: Role) => project ? project.putRole(role) : transact('roles', 'readwrite', store => store.put(role)),
+    deleteRole: (id: string) => project ? project.deleteRole(id) : transact('roles', 'readwrite', store => store.delete(id)),
+    getGallery: () => project ? project.getGallery() : transact<GalleryItem[]>('gallery', 'readonly', store => store.getAll()),
+    writeGallery: (items: readonly GalleryItem[], folder: 'captures' | 'gallery') =>
+      project ? project.store(items, folder) : writeGallery(items),
+    deleteGallery: (id: string) => project ? project.deleteGallery(id) : transact('gallery', 'readwrite', store => store.delete(id)),
     getDirectory: () => transact<Directory | undefined>('files', 'readonly', store => store.get('directory')),
     putDirectory: (directory: Directory) => transact('files', 'readwrite', store => store.put(directory, 'directory')),
     resetDirectory: () => transact('files', 'readwrite', store => store.delete('directory')),

@@ -1,5 +1,5 @@
 import { icon } from '../brand/logo';
-import { computeConceptRepeats, datasetItems, exportZip, savePNG } from '../core/exporter';
+import { computeConceptRepeats, datasetItems, exportFolder, exportZip, savePNG } from '../core/exporter';
 import type { GalleryItem } from '../core/types';
 import { canvasOf, contextOf } from '../core/video';
 import type { App } from './common';
@@ -61,7 +61,7 @@ export function gallery(root: HTMLElement, app: App) {
           <label class="field">视频范围<select id="gallery-source"><option value="">全部视频</option></select></label>
           <label class="field">角色<select id="gallery-role"><option value="">全部角色</option></select></label>
         </div>
-        <div class="row"><span id="gallery-count" class="mono muted"></span><button type="button" class="btn ink" id="gallery-zip">${icon('save')}导出当前筛选 ZIP</button></div>
+        <div class="row"><span id="gallery-count" class="mono muted"></span><button type="button" class="btn plum" id="gallery-folder">${app.project ? '写入 dataset/' : '导出到目录'}</button><button type="button" class="btn ink" id="gallery-zip">${icon('save')}${app.project ? 'ZIP → exports/' : '导出当前筛选 ZIP'}</button></div>
       </header>
       <section class="gallery-quality" aria-labelledby="gallery-quality-title">
         <h2 id="gallery-quality-title">数据集质量与平衡概览</h2>
@@ -97,6 +97,7 @@ export function gallery(root: HTMLElement, app: App) {
   const source = query<HTMLSelectElement>(root, '#gallery-source');
   const role = query<HTMLSelectElement>(root, '#gallery-role');
   const count = query(root, '#gallery-count');
+  const folder = query<HTMLButtonElement>(root, '#gallery-folder');
   const zip = query<HTMLButtonElement>(root, '#gallery-zip');
   const qualityRoles = query(root, '#gallery-quality-roles');
   const resolutionCounts = ['small', 'medium', 'large'].map(size => query(root, `#gallery-resolution-${size}`));
@@ -320,7 +321,7 @@ export function gallery(root: HTMLElement, app: App) {
     const duplicateIds = duplicates?.ids;
     items = duplicateOnly.checked && duplicateIds ? scope.filter(item => duplicateIds.has(item.id)) : scope;
     count.textContent = `${items.length} 张`;
-    zip.disabled = exporting || !items.length;
+    folder.disabled = zip.disabled = exporting || !items.length;
     renderQuality();
     renderScanControls();
     if (items.length) appendPage();
@@ -332,20 +333,24 @@ export function gallery(root: HTMLElement, app: App) {
   duplicateOnly.onchange = render;
   scanButton.onclick = () => run(app, scanDuplicates);
   more.onclick = appendPage;
-  zip.onclick = () => run(app, async () => {
-    if (exporting || !items.length) return;
-    const exported = items;
-    exporting = true;
-    zip.disabled = true;
-    try { await exportZip(exported); app.notice(`已导出 ${exported.length} 张图库图像`, 'ok'); }
-    finally { exporting = false; zip.disabled = !items.length; }
-  });
+  function exportSelection(send: (list: GalleryItem[]) => Promise<void>, target: string): void {
+    run(app, async () => {
+      if (exporting || !items.length) return;
+      const exported = items;
+      exporting = true;
+      folder.disabled = zip.disabled = true;
+      try { await send(exported); app.notice(`已导出 ${exported.length} 张图库图像 · ${target}`, 'ok'); }
+      finally { exporting = false; folder.disabled = zip.disabled = !items.length; }
+    });
+  }
+  zip.onclick = () => exportSelection(list => exportZip(list, app.project), app.project ? 'exports/' : 'ZIP');
+  folder.onclick = () => exportSelection(list => exportFolder(app.state.directory, list), app.project ? 'dataset/' : '本地目录');
   modal.onclose = () => {
     if (modal.open) return;
     clearURLs(previewURLs);
     body.replaceChildren();
   };
 
-  return { refresh: render, show: () => { active = true; render(); },
+  return { busy: () => exporting, refresh: render, show: () => { active = true; render(); },
     hide: () => { active = false; scanning = null; clearGallery(); } };
 }

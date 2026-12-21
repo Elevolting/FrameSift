@@ -1248,6 +1248,37 @@ pub(crate) struct SourceFrameCropResult {
     png: Vec<u8>,
 }
 
+pub(crate) struct LocalFrame {
+    pub png: Vec<u8>,
+    pub pts: f64,
+    pub width: u32,
+    pub height: u32,
+    pub duration: f64,
+    pub rotation: i32,
+    pub rect: [u32; 4],
+}
+
+pub(crate) fn local_frame(path: &Path, time: f64, rect: Option<[u32; 4]>) -> Result<LocalFrame, String> {
+    if !path.is_absolute() || !path.is_file() || !time.is_finite() || time < 0.0 {
+        return Err(format!("请选择存在的本地视频并指定非负秒数：{} @ {time}", path.display()));
+    }
+    let engine = find_engine(None, None).map_err(|e| e.to_string())?;
+    let job = VideoJob { id: None, state: Mutex::new(JobState::default()) };
+    let metadata = probe_media(&job, &engine, path).map_err(|e| e.to_string())?;
+    let (width, height, duration, rotation) = (metadata.width, metadata.height, metadata.duration, metadata.rotation);
+    let [x, y, w, h] = rect.unwrap_or([0, 0, width, height]);
+    if w == 0 || h == 0 || u64::from(x) + u64::from(w) > u64::from(width)
+        || u64::from(y) + u64::from(h) > u64::from(height) {
+        return Err(format!("选框超出 {width} × {height} 的源帧"));
+    }
+    let source = CropSource { path: path.to_owned(), ffmpeg_path: engine.ffmpeg_path,
+        metadata, strategy: Strategy::Direct, playback_start: 0.0 };
+    let frame = crop_source(&source, time, Crop { x, y, width: w, height: h }, None)
+        .map_err(|e| e.to_string())?;
+    Ok(LocalFrame { png: frame.png, pts: frame.provenance.pts, width, height, duration,
+        rotation, rect: [x, y, w, h] })
+}
+
 struct CropSource {
     path: PathBuf,
     ffmpeg_path: PathBuf,

@@ -1,7 +1,9 @@
+import { adjust, handles } from '../core/manual-crop';
+import type { Gesture } from '../core/manual-crop';
 import { icon } from '../brand/logo';
 import { createVisionClient } from '../core/ai-client';
-import { clamp, dragRect, fitCrop, fromBox, fullFrame, RATIOS } from '../core/crop-math';
-import { exportDesktopDirectory, savePNG } from '../core/exporter';
+import { clamp, fitCrop, fromBox, fullFrame, RATIOS } from '../core/crop-math';
+import { exportFolder, savePNG } from '../core/exporter';
 import { cancelVideoJob, chooseDesktopVideo, desktop, prepareDesktopVideo, watchDesktopDrop } from '../core/runtime';
 import type { Playback, VideoInput } from '../core/runtime';
 import type { Action, Match, Point, Ratio, Rect, Source } from '../core/types';
@@ -70,6 +72,8 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
             <input type="range" id="crop-padding" min="0" max="50" step="1" value="0"></label>
           <div class="metric-pair"><div><span>坐标 X / Y</span><strong id="crop-origin">—</strong></div>
             <div><span>输出宽 × 高</span><strong id="crop-dimensions">—</strong></div></div>
+          <label class="row"><input id="keep-crop" type="checkbox" checked>切帧保留手动框</label>
+          <label class="row"><input id="lock-crop" type="checkbox">锁定位置和尺寸</label>
           <button type="button" class="btn wide" id="clear-crop">清除选框</button>
           <div class="section-divider"></div>
           <div class="stack small">
@@ -124,7 +128,10 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
   let manual: Rect | null = null;
   let matches: Match[] = [];
   let active = -1;
-  let dragStart: Point | null = null;
+  let gesture: Gesture | null = null;
+  const keep = query<HTMLInputElement>(root, '#keep-crop');
+  const lock = query<HTMLInputElement>(root, '#lock-crop');
+  lock.onchange = refresh;
   let seeking = false;
   let writing = false;
   let scan: AbortController | null = null;
@@ -155,14 +162,31 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
       const label = element('span', 'crop-label', match.label);
       box.append(label);
     }
+    if (!match && index === -1 && !lock.checked) {
+      for (const side of handles) {
+        const handle = element('span', 'crop-handle', '');
+        handle.dataset.side = side;
+        handle.id = 'resize-' + side;
+        handle.style.left = side.includes('w') ? '0' : side.includes('e') ? '100%' : '50%';
+        handle.style.top = side.includes('n') ? '0' : side.includes('s') ? '100%' : '50%';
+        handle.style.cursor = side + '-resize';
+        box.append(handle);
+      }
+    }
     return box;
   }
 
   function refresh(): void {
     const loaded = source !== null;
     for (const control of [previous, play, next, slider, save]) control.disabled = !loaded || seeking || writing || scan !== null;
+    lock.disabled = !manual;
+    if (!manual) lock.checked = false;
+    keep.disabled = lock.checked;
+    surface.classList.toggle('locked', lock.checked);
+    pad.disabled = lock.checked;
+    for (const chip of ratioButtons.querySelectorAll('button')) chip.disabled = lock.checked;
     clear.disabled = !selection() || seeking || writing || scan !== null;
-    locate.disabled = !loaded || seeking || writing || scan !== null || !app.state.roles.some(role => role.enabled);
+    locate.disabled = lock.checked || !loaded || seeking || writing || scan !== null || !app.state.roles.some(role => role.enabled);
     saveMatches.disabled = !loaded || !matches.length || seeking || writing || scan !== null;
     cancel.hidden = scan === null;
     prepareStatus.hidden = prepareJobId === null || seeking;
@@ -193,7 +217,10 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
         card.onclick = () => { active = i; refresh(); query<HTMLButtonElement>(list, '#match-' + i).focus(); };
         list.append(card);
       }
-      if (!matches.length && crop) surface.append(boxView(crop, undefined, true, -1, size));
+      if (!matches.length && manual && crop) {
+        if (pad.valueAsNumber) surface.append(boxView(crop, undefined, false, -2, size));
+        surface.append(boxView(manual, undefined, true, -1, size));
+      }
     }
   }
 
@@ -207,7 +234,13 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
     if (document.activeElement !== slider || !seeking) slider.value = String(video.currentTime);
   }
 
+  function frameChanged(): void {
+    gesture = null;
+    if (!manual || !(keep.checked || lock.checked)) clearSelection();
+  }
+
   function clearSelection(): void {
+    gesture = null;
     manual = null;
     matches = [];
     active = -1;
@@ -288,6 +321,7 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
       if (!(playback instanceof File)) videoName.textContent = `${STRATEGY_LABEL[playback.strategy]} · 正在打开…`;
       const { signal } = new AbortController();
       source = await decoder.open(playback, signal);
+      await app.project?.recordSource(source);
       frame.style.setProperty('--aspect', String(source.width / source.height));
       video.style.width = video.videoWidth === source.width ? '' : `${100 * video.videoWidth / source.width}%`;
       video.style.height = video.videoHeight === source.height ? '' : `${100 * video.videoHeight / source.height}%`;
@@ -320,7 +354,7 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
   async function move(time: number | null, direction: -1 | 1): Promise<void> {
     if (!source || seeking || scan || writing) return;
     seeking = true;
-    clearSelection();
+    frameChanged();
     refresh();
     try {
       const signal = new AbortController().signal;
@@ -335,7 +369,7 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
 
   async function togglePlay(): Promise<void> {
     if (!source || seeking || writing || scan) return;
-    if (video.paused) { clearSelection(); await video.play(); }
+    if (video.paused) { frameChanged(); await video.play(); }
     else video.pause();
     refresh();
   }
@@ -382,10 +416,14 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
         ? await Promise.all(picked.map(match => galleryItem(video, media, current, time,
           fitCrop(fromBox(match.bbox, current), current, ratio, pad.valueAsNumber / 100), match.role, match.label, match.caption)))
         : [await galleryItem(video, media, current, time, crop ?? fullFrame(current), null, '手动裁剪', '')];
-      await app.saveGallery(items);
+      await app.saveGallery(items, 'captures');
+      if (app.project) {
+        app.notice(`已将 ${items.length} 张原图保存到 captures/，可从图库导出数据集`, 'ok');
+        return;
+      }
       const directory = app.state.directory;
-      if (typeof directory === 'string') {
-        await exportDesktopDirectory(directory, items);
+      if (directory) {
+        await exportFolder(directory, items);
         app.notice(`已存入图库，并写入 ${items.length} 对 PNG + TXT`, 'ok');
       } else {
         if (items.length === 1) savePNG(items[0]!);
@@ -407,24 +445,40 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
     if (!source || seeking || scan || writing || !video.paused || event.button !== 0) return;
     const index = (event.target as HTMLElement).closest<HTMLElement>('.crop-box')?.dataset.index;
     if (index && Number(index) >= 0) { active = Number(index); refresh(); return; }
-    dragStart = pointer(event, source);
+    if (gesture || lock.checked || !event.isPrimary) return;
+    const side = (event.target as HTMLElement).dataset.side;
+    const mode = handles.find(value => value === side) ?? (index === '-1' ? 'move' : 'draw');
+    gesture = { id: event.pointerId, start: pointer(event, source), before: manual, mode };
     surface.setPointerCapture(event.pointerId);
+    event.preventDefault();
   };
-  surface.onpointermove = event => {
-    if (!source || !dragStart) return;
-    const rect = dragRect(dragStart, pointer(event, source));
-    if (rect.width < 2 || rect.height < 2) return;
-    clearSelection();
+  function updateDrag(event: PointerEvent): void {
+    if (!source || !gesture || gesture.id !== event.pointerId) return;
+    const rect = adjust(gesture, pointer(event, source), source, ratio);
+    if (!rect) return;
+    matches = [];
+    active = -1;
+    status.textContent = '手动选框 · 拖动框内移动，拖动边角缩放';
     manual = rect;
     refresh();
+  }
+  surface.onpointermove = updateDrag;
+  surface.onpointerup = event => {
+    if (gesture?.id !== event.pointerId) return;
+    updateDrag(event);
+    gesture = null;
   };
-  surface.onpointerup = () => { dragStart = null; };
-  surface.onpointercancel = () => { dragStart = null; };
+  surface.onpointercancel = surface.onlostpointercapture = event => {
+    if (gesture?.id !== event.pointerId) return;
+    manual = gesture.before;
+    gesture = null;
+    refresh();
+  };
 
   for (const value of Object.keys(RATIOS) as Ratio[]) {
     const chip = button('ratio-' + value.replace(':', '-'), value === 'free' ? '自由' : value, 'ratio');
     chip.dataset.ratio = value;
-    chip.onclick = () => { ratio = value; refresh(); };
+    chip.onclick = () => { ratio = value; if (manual && source) manual = fitCrop(manual, source, ratio, 0); refresh(); };
     ratioButtons.append(chip);
   }
 
@@ -519,5 +573,5 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
   }
 
   view();
-  return { load, shortcut, refresh: view, chooseSource, pause: () => video.pause(), activeSource: () => source };
+  return { busy: () => writing || seeking || !!scan || !!prepareJobId, load, shortcut, refresh: view, chooseSource, pause: () => video.pause(), activeSource: () => source };
 }

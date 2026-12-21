@@ -71,7 +71,7 @@ const FFMPEG_DIRECTORY = 'framesift.desktop.ffmpegDirectory';
 const EXPORT_DIRECTORY = 'framesift.desktop.exportDirectory';
 const VIDEO_FILTER = ['mp4', 'mkv', 'mov', 'avi', 'flv', 'ts', 'm2ts', 'wmv', 'webm', 'm4v', 'mpg', 'mpeg', 'ogv', 'asf', 'vob', 'mts', '3gp', 'mxf', 'rm', 'rmvb'];
 
-async function native<T>(command: string, args: Record<string, string | number | null | object> | ArrayBuffer): Promise<T> {
+export async function native<T>(command: string, args: Record<string, string | number | null | object> | ArrayBuffer): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (error) {
