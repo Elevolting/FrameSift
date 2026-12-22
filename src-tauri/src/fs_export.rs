@@ -8,6 +8,7 @@ use std::{
     sync::Mutex,
 };
 use tauri::ipc::{InvokeBody, Request};
+use tauri_plugin_dialog::DialogExt;
 use tempfile::NamedTempFile;
 use thiserror::Error;
 
@@ -667,9 +668,76 @@ pub(crate) async fn export_frame_pair(request: Request<'_>) -> Result<FramePair,
     .map_err(|error: ExportError| error.to_string())
 }
 
+fn write_zip(path: &Path, bytes: &[u8]) -> Result<(), ExportError> {
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+    {
+        return Err(ExportError::Invalid("请使用 .zip 文件扩展名".into()));
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| ExportError::Invalid("ZIP 保存路径无效".into()))?;
+    let mut staged = NamedTempFile::new_in(parent)
+        .map_err(|source| io_error("创建 ZIP 临时文件", path, source))?;
+    staged
+        .write_all(bytes)
+        .map_err(|source| io_error("写入 ZIP", path, source))?;
+    persist_file(staged, path)
+}
+
+#[tauri::command]
+pub(crate) async fn save_zip_as(
+    window: tauri::WebviewWindow,
+    request: Request<'_>,
+) -> Result<Option<PathBuf>, String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("ZIP 导出命令需要二进制数据".into());
+    };
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let selected = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("另存为 ZIP")
+            .set_file_name("FrameSift-dataset.zip")
+            .add_filter("ZIP 压缩包", &["zip"])
+            .blocking_save_file();
+        let Some(file) = selected else {
+            return Ok(None);
+        };
+        let path = file
+            .into_path()
+            .map_err(|error| format!("ZIP 保存路径无效：{error}"))?;
+        write_zip(&path, &bytes).map_err(|error| error.to_string())?;
+        Ok(Some(path))
+    })
+    .await
+    .map_err(|error| format!("ZIP 导出任务中止：{error}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_zip_preserves_other_files_and_replaces_selected_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("导出 样本.ZIP");
+        let other = dir.path().join("notes.txt");
+        fs::write(&other, "keep").unwrap();
+        let bytes = zip::ZipWriter::new(io::Cursor::new(Vec::new()))
+            .finish()
+            .unwrap()
+            .into_inner();
+        assert!(write_zip(&other, &bytes).is_err());
+        assert_eq!(fs::read(&other).unwrap(), b"keep");
+        fs::write(&path, "previous").unwrap();
+        write_zip(&path, &bytes).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
 
     const TEST_PNG: &[u8] = include_bytes!("../icons/icon.png");
     const TEST_CAPTION: &str = "角色, first line\nsecond line";

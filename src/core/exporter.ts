@@ -1,6 +1,6 @@
 import { write } from './project-files';
 import JSZip from 'jszip';
-import { writeDesktopPair } from './runtime';
+import { desktop, native, writeDesktopPair } from './runtime';
 import type { Directory, ExportManifestEntry, GalleryItem, Json } from './types';
 
 const MANIFEST_NAME = 'metadata.jsonl';
@@ -214,7 +214,9 @@ export function download(blob: Blob, name: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 15000);
 }
 
-export async function exportZip(items: readonly GalleryItem[], directory: Directory | string | null): Promise<void> {
+type ZipResult = { kind: 'saved'; path: string } | { kind: 'cancelled' } | { kind: 'web' };
+
+export async function exportZip(items: readonly GalleryItem[], directory: Directory | string | null): Promise<ZipResult> {
   const zip = new JSZip();
   const used = new Set<string>();
   const entries: SerializedManifestEntry[] = [];
@@ -232,8 +234,17 @@ export async function exportZip(items: readonly GalleryItem[], directory: Direct
   zip.file(MANIFEST_NAME, serializeManifestJsonl(entries));
   zip.file(DATASET_CONFIG_NAME, buildBalancedSdScriptsToml(entries, '.', MAX_CONCEPT_REPEATS));
   const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
-  if (directory) await write(directory, Date.now() + '-' + crypto.randomUUID() + '.zip', blob, null);
-  else download(blob, 'FrameSift-dataset.zip');
+  if (directory) {
+    const name = Date.now() + '-' + crypto.randomUUID() + '.zip';
+    await write(directory, name, blob, null);
+    if (typeof directory === 'string') return { kind: 'saved', path: directory.replace(/[\\/]+$/, '') + '\\' + name };
+  } else if (desktop) {
+    const path = await native<string | null>('save_zip_as', await blob.arrayBuffer());
+    if (path === null) return { kind: 'cancelled' };
+    if (typeof path !== 'string' || !path.toLowerCase().endsWith('.zip')) throw new Error('桌面端返回的 ZIP 路径无效');
+    return { kind: 'saved', path };
+  } else download(blob, 'FrameSift-dataset.zip');
+  return { kind: 'web' };
 }
 
 async function listNames(directory: FileSystemDirectoryHandle): Promise<Set<string>> {

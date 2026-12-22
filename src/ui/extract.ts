@@ -2,7 +2,8 @@ import { icon } from '../brand/logo';
 import { createVisionClient, VisionHTTPError } from '../core/ai-client';
 import type { CaptionStyle, VisionTarget } from '../core/ai-client';
 import { clamp, fitCrop, fromBox, fullFrame, RATIOS } from '../core/crop-math';
-import { datasetItems, exportFolder, exportZip } from '../core/exporter';
+import { datasetItems, exportFolder } from '../core/exporter';
+import { exportZipSelection } from './zip-export';
 import { cancelVideoJob, desktop, sampleVideoFrames } from '../core/runtime';
 import type { Action, Box, CropProvenance, FilterFunnelStats, GalleryItem, Point, Ratio, Rect, ReviewRow, ReviewSession, ReviewStatus, Role, Size } from '../core/types';
 import { createDecoder, measureFrame, previewFrame, selectFramesAdaptive, selectFramesWithStats } from '../core/video';
@@ -1103,7 +1104,7 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
       const pendingSave = captionTimer === null ? lastSave : persistReview();
       if (pendingSave) await pendingSave;
       if (kind === 'gallery') await app.saveGallery(items, 'gallery');
-      else if (kind === 'zip') await exportZip(items, app.project ? await app.output('exports') : null);
+      else if (kind === 'zip') return await exportZipSelection(app, items);
       else await exportFolder(await app.output('dataset'), items);
       app.notice(`已${kind === 'gallery' ? '存入图库' : '导出'} ${items.length} 张裁剪`, 'ok');
     } finally {

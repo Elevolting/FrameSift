@@ -78,7 +78,7 @@ async function start(root: HTMLElement): Promise<void> {
   const nav = (id: Page): HTMLButtonElement => query(root, '#nav-' + id);
   const notifications = query(root, '#notifications');
 
-  function notice(message: string, kind: 'ok' | 'error' | 'info'): void {
+  function notice(message: string, kind: 'ok' | 'error' | 'info', action?: HTMLButtonElement): void {
     const note = element('div', `notice notice-${kind}`, '');
     note.dataset.kind = kind;
     note.setAttribute('role', kind === 'error' ? 'alert' : 'status');
@@ -86,9 +86,15 @@ async function start(root: HTMLElement): Promise<void> {
     close.type = 'button';
     close.setAttribute('aria-label', '关闭通知');
     close.onclick = () => note.remove();
-    note.append(element('p', '', message), close);
+    const content = element('div', 'notice-content', '');
+    content.append(element('p', '', message));
+    if (action) {
+      notifications.querySelector('#' + action.id)?.closest('.notice')?.remove();
+      content.append(action);
+    }
+    note.append(content, close);
     notifications.prepend(note);
-    if (kind !== 'error') window.setTimeout(() => note.remove(), 5500);
+    if (!action && kind !== 'error') window.setTimeout(() => note.remove(), 5500);
   }
 
   function go(target: Page): void {

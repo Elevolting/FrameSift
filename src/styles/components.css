@@ -279,6 +279,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .reference-tile .btn { position: absolute; right: 3px; top: 3px; padding: 2px; min-height: 22px; min-width: 22px; }
 .notifications { position: fixed; z-index: 7; bottom: 18px; right: 18px; width: min(460px, calc(100vw - 36px)); display: grid; gap: 8px; pointer-events: none; }
 .notice { pointer-events: auto; display: flex; justify-content: space-between; gap: 9px; padding: 9px 11px; border: 1px solid var(--line); border-left: 3px solid var(--purple); border-radius: 5px; background: #fff; box-shadow: 0 3px 16px #0002; overflow-wrap: anywhere; }
+.notice-content { min-width: 0; white-space: pre-wrap; user-select: text; max-height: 50vh; overflow: auto; }
+.notice-content .btn { margin-top: 8px; }
 .notice-error { border-left-color: var(--danger); color: var(--danger); }
 .notice-ok { border-left-color: var(--ok); }
 .notice-close { padding: 0 4px; border: 0; background: transparent; align-self: start; font-size: 17px; line-height: 1; }
