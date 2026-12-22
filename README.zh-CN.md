@@ -53,6 +53,13 @@
 
 ---
 
+## 1.1.3 · MCP 独立导出
+
+- `crop_export_zip` 接收 `video`、`time`、`x`、`y`、`width`、`height`、`label`、`caption` 和 `zip_path`。坐标按旋转后的源帧像素填写。将 `zip_path` 设为已有目录下的新 ZIP 文件绝对路径，即可直接导出，无需创建项目。同名文件不会被覆盖。压缩包内含 PNG、配对 TXT、`metadata.jsonl` 和 `dataset_config.toml`，返回值包含完整路径 `archive`、时间戳 `pts` 和裁剪范围 `rect`。
+- `open_containing_folder` 接收已有文件的绝对路径 `path`。将任一导出工具返回的 `archive` 传给它，即可在 Windows 资源管理器中打开所在文件夹，文件本身保持关闭。
+
+更新程序后，重新连接 MCP 即可刷新工具列表。
+
 ## 1.1.2 · 桌面版 ZIP 导出
 
 在「图库」或「AI 提取」中导出 ZIP 时，未打开项目会弹出系统「另存为」窗口，打开项目后则直接写入该项目的 ZIP 导出目录。保存成功后，通知会显示完整文件路径，点击「打开所在文件夹」即可查看。取消另存为会保留当前选择。独立网页版在未打开项目时仍使用浏览器下载。

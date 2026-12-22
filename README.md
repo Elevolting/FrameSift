@@ -53,6 +53,13 @@
 
 ---
 
+## 1.1.3 · Standalone MCP exports
+
+- `crop_export_zip` takes `video`, `time`, `x`, `y`, `width`, `height`, `label`, `caption` and an absolute `zip_path` in an existing folder. Use source pixels after rotation. It creates only a new ZIP with the PNG, caption, `metadata.jsonl` and `dataset_config.toml`. No project is required. Existing archives are never overwritten. The result includes the absolute `archive` path, `pts` and `rect`.
+- `open_containing_folder` takes the absolute `path` of an existing file. Pass the `archive` value from either export tool to open its folder in Windows Explorer. The file itself stays closed.
+
+Restart the MCP connection after updating the executable to refresh the tool list.
+
 ## 1.1.2 · Desktop ZIP export
 
 In Gallery and AI Extraction, exporting a ZIP from the local library opens **Save As**. With a project open, the archive goes directly to the project's ZIP folder. After saving, the notification shows the full file path and an **Open containing folder** button. Cancelling leaves the selection intact. The standalone web version uses browser downloads outside projects.
