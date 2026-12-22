@@ -53,6 +53,10 @@
 
 ---
 
+## 1.1.2 · Desktop ZIP export
+
+In Gallery and AI Extraction, exporting a ZIP from the local library opens **Save As**. With a project open, the archive goes directly to the project's ZIP folder. After saving, the notification shows the full file path and an **Open containing folder** button. Cancelling leaves the selection intact. The standalone web version uses browser downloads outside projects.
+
 ## 1.1.1 · Folder projects and local MCP
 
 Drag from a fixed anchor, move inside the box or resize with eight handles. A dashed outline shows padding. Manual selections persist across frames by default and can be locked. Changing videos clears the selection.

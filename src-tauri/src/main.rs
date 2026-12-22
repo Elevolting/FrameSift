@@ -36,6 +36,7 @@ fn main() {
             http::ai_http_post,
             http::cancel_ai_http_post,
             fs_export::export_frame_pair,
+            fs_export::save_zip_as,
             paths::workspace_resolve,
             paths::workspace_paths,
             paths::workspace_destination,

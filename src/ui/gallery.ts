@@ -1,5 +1,6 @@
 import { icon } from '../brand/logo';
-import { computeConceptRepeats, datasetItems, exportFolder, exportZip, savePNG } from '../core/exporter';
+import { computeConceptRepeats, datasetItems, exportFolder, savePNG } from '../core/exporter';
+import { exportZipSelection } from './zip-export';
 import type { GalleryItem } from '../core/types';
 import { canvasOf, contextOf } from '../core/video';
 import type { App } from './common';
@@ -333,18 +334,21 @@ export function gallery(root: HTMLElement, app: App) {
   duplicateOnly.onchange = render;
   scanButton.onclick = () => run(app, scanDuplicates);
   more.onclick = appendPage;
-  function exportSelection(send: (list: GalleryItem[]) => Promise<void>, target: string): void {
+  function exportSelection(send: (list: GalleryItem[]) => Promise<void>): void {
     run(app, async () => {
       if (exporting || !items.length) return;
       const exported = items;
       exporting = true;
       folder.disabled = zip.disabled = true;
-      try { await send(exported); app.notice(`已导出 ${exported.length} 张图库图像 · ${target}`, 'ok'); }
+      try { await send(exported); }
       finally { exporting = false; folder.disabled = zip.disabled = !items.length; }
     });
   }
-  zip.onclick = () => exportSelection(async list => exportZip(list, app.project ? await app.output('exports') : null), app.project ? 'ZIP 导出目录' : 'ZIP');
-  folder.onclick = () => exportSelection(async list => exportFolder(await app.output('dataset'), list), app.project ? '数据集目录' : '本地目录');
+  zip.onclick = () => exportSelection(list => exportZipSelection(app, list));
+  folder.onclick = () => exportSelection(async list => {
+    await exportFolder(await app.output('dataset'), list);
+    app.notice(`已导出 ${list.length} 张图库图像 · ${app.project ? '数据集目录' : '本地目录'}`, 'ok');
+  });
   modal.onclose = () => {
     if (modal.open) return;
     clearURLs(previewURLs);

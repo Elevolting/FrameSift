@@ -13,7 +13,7 @@ export interface App {
   output(name: import('../core/project-files').Output): Promise<AppState['directory']>;
   busy(): boolean;
   go(page: Page): void;
-  notice(message: string, kind: 'ok' | 'error' | 'info'): void;
+  notice(message: string, kind: 'ok' | 'error' | 'info', action?: HTMLButtonElement): void;
   refreshRoles(): Promise<void>;
   saveGallery(items: readonly GalleryItem[], folder: 'captures' | 'gallery'): Promise<void>;
   refreshGallery(): Promise<void>;
