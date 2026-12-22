@@ -668,22 +668,63 @@ pub(crate) async fn export_frame_pair(request: Request<'_>) -> Result<FramePair,
     .map_err(|error: ExportError| error.to_string())
 }
 
-fn write_zip(path: &Path, bytes: &[u8]) -> Result<(), ExportError> {
+fn zip_parent(path: &Path) -> Result<&Path, ExportError> {
     if !path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
     {
         return Err(ExportError::Invalid("请使用 .zip 文件扩展名".into()));
     }
-    let parent = path
-        .parent()
-        .ok_or_else(|| ExportError::Invalid("ZIP 保存路径无效".into()))?;
+    path.parent()
+        .ok_or_else(|| ExportError::Invalid("ZIP 保存路径无效".into()))
+}
+
+pub(crate) fn new_zip_parent(path: &Path) -> Result<&Path, String> {
+    let parent = zip_parent(path).map_err(|e| e.to_string())?;
+    if !path.is_absolute() || !parent.is_dir() {
+        return Err(format!(
+            "请指定已有目录中的绝对 ZIP 路径：{}",
+            path.display()
+        ));
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("ZIP 文件名无效")?;
+    component(name, " ZIP 文件").map_err(|e| e.to_string())?;
+    if path
+        .try_exists()
+        .map_err(|e| format!("检查 {} 失败：{e}", path.display()))?
+    {
+        return Err(format!("ZIP 文件已存在，拒绝覆盖：{}", path.display()));
+    }
+    Ok(parent)
+}
+
+fn stage_zip(path: &Path, bytes: &[u8]) -> Result<NamedTempFile, ExportError> {
+    let parent = zip_parent(path)?;
     let mut staged = NamedTempFile::new_in(parent)
         .map_err(|source| io_error("创建 ZIP 临时文件", path, source))?;
     staged
         .write_all(bytes)
         .map_err(|source| io_error("写入 ZIP", path, source))?;
-    persist_file(staged, path)
+    Ok(staged)
+}
+
+pub(crate) fn save_new_zip(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let staged = stage_zip(path, bytes).map_err(|e| e.to_string())?;
+    staged
+        .as_file()
+        .sync_all()
+        .map_err(|e| io_error("同步 ZIP", path, e).to_string())?;
+    staged
+        .persist_noclobber(path)
+        .map_err(|e| io_error("保存新 ZIP", path, e.error).to_string())?;
+    Ok(())
+}
+
+fn write_zip(path: &Path, bytes: &[u8]) -> Result<(), ExportError> {
+    persist_file(stage_zip(path, bytes)?, path)
 }
 
 #[tauri::command]
@@ -720,6 +761,21 @@ pub(crate) async fn save_zip_as(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_zip_never_replaces_a_file_created_after_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("独立导出.zip");
+        assert_eq!(new_zip_parent(&zip).unwrap(), dir.path());
+        assert!(new_zip_parent(Path::new("relative.zip")).is_err());
+        assert!(new_zip_parent(&dir.path().join("other.txt")).is_err());
+        assert!(new_zip_parent(&dir.path().join("missing/other.zip")).is_err());
+        fs::write(&zip, "original").unwrap();
+        assert!(new_zip_parent(&zip).is_err());
+        assert!(save_new_zip(&zip, b"replacement").is_err());
+        assert_eq!(fs::read(&zip).unwrap(), b"original");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn save_zip_preserves_other_files_and_replaces_selected_archive() {
