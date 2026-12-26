@@ -39,7 +39,7 @@ function recent(key: string): Plan[] {
 function diskImage(entry: Entry, id: string, tag: string): Picture {
   const { directory, key, caption } = entry;
   const read = async (text: boolean) => new Blob([await native<ArrayBuffer>('library_read', { directory, key, caption: text, expected: entry.id })]);
-  return { path: directory.replaceAll('\\', '/') + '/' + key, id, tier: '导入', tag, animated: false,
+  return { galleryKey: entry.id, path: directory.replaceAll('\\', '/') + '/' + key, id, tier: '导入', tag, animated: false,
     read: () => read(false), ...(caption ? { readCaption: () => read(true) } : {}) };
 }
 
@@ -98,7 +98,7 @@ export async function prepare(plan: Plan, app: App): Promise<Session> {
     const caption = normalizeCaption(item.trigger, item.caption);
     const signature = JSON.stringify([item.id, item.createdAt, caption, await digest(await item.png.arrayBuffer())]);
     const id = await digest(new TextEncoder().encode(signature).buffer);
-    local.push({ id, path: frameStem(item) + '.png', tag: plan.name, tier: '导入', animated: false,
+    local.push({ galleryKey: item.id, id, path: frameStem(item) + '.png', tag: plan.name, tier: '导入', animated: false,
       read: async () => item.png, ...(caption ? { caption: new Blob([caption], { type: 'text/plain' }) } : {}) });
   }
   if (!local.length && !images.length) throw new Error('所选来源没有可审核的图片');
@@ -113,6 +113,7 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   dialog.insertAdjacentHTML('beforeend', `
     <div class="panel-body stack">
       <label class="field">工作计划<select id="plan-recent"></select></label>
+      <button class="btn" id="plan-append-picked" hidden></button>
       <label class="check" hidden><input id="plan-edit" type="checkbox">修改计划名称和来源，保留已有图片的审核进度</label>
       <label class="field">计划名称<input id="plan-name" maxlength="90" placeholder="例如，第一轮精选"></label>
       <div class="row spaced source-line" id="plan-picked" hidden><strong id="plan-picked-count"></strong>
@@ -147,6 +148,8 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   const add = field<HTMLButtonElement>('add');
   const append = field<HTMLButtonElement>('append');
   const close = field<HTMLButtonElement>('close');
+  let carried: PickedImages | undefined;
+  const appendPicked = field<HTMLButtonElement>('append-picked');
   let picked: PickedImages | undefined;
   const clearPicked = field<HTMLButtonElement>('picked-clear');
   clearPicked.onclick = () => { picked = undefined; render(); };
@@ -242,6 +245,9 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
 
   function render(): void {
     const existing = !!select.value && !edit.checked;
+    appendPicked.hidden = !existing || !carried || !!saved.find(p => p.id === select.value)?.sharedWorkspace;
+    appendPicked.disabled = working;
+    appendPicked.textContent = carried ? '追加本次所选 ' + (carried.ids.length + carried.files.length) + ' 张，保留判定' : '';
     edit.parentElement!.hidden = !select.value || !!saved.find(p => p.id === select.value)?.sharedWorkspace;
     edit.disabled = working;
     select.disabled = close.disabled = working;
@@ -291,7 +297,7 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   function choose(): void {
     edit.checked = false;
     const plan = saved.find(p => p.id === select.value);
-    picked = plan?.picked;
+    picked = plan ? plan.picked : carried;
     paths = plan?.directories ?? [];
     sources = plan?.sources ?? [];
     input.value = info.textContent = '';
@@ -309,6 +315,14 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   }
   dialog.oncancel = event => { if (working) event.preventDefault(); };
   select.onchange = choose;
+  appendPicked.onclick = () => {
+    if (!carried) return;
+    const ids = [...new Set([...(picked?.ids ?? []), ...carried.ids])];
+    const files = [...new Map([...(picked?.files ?? []), ...carried.files].map(f => [f.id, f])).values()];
+    picked = { ids, files };
+    edit.checked = true;
+    render();
+  };
   name.oninput = input.oninput = render;
   append.onclick = () => include([input.value]);
   input.onkeydown = event => { if (event.key === 'Enter') append.click(); };
@@ -337,6 +351,7 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   });
 
   function openPlan(initial: string[], ids: string[], editing: string, picks: PickedImages | undefined): void {
+    carried = picks;
     videoChoices();
     libraryChoices();
     saved = recent(key);

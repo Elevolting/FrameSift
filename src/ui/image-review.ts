@@ -1,3 +1,4 @@
+import type { Meta } from './gallery-meta';
 import { gallerySources } from '../core/gallery-sources';
 import type { LibraryFile } from '../core/library';
 import { planShare } from './plan-share';
@@ -13,7 +14,7 @@ import { chooseDesktopDirectory, desktop, native } from '../core/runtime';
 import { button, confirmAction, createDialog, element, query, run, sectionHeading } from './common';
 import type { App } from './common';
 
-export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFile[]) => void) {
+export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFile[]) => void, metadata: Meta, link: (path: string) => Promise<void>) {
   root.innerHTML = `
     ${sectionHeading('人工终审', '直接打开外部训练集，或从图库送审。A 通过，D 拒绝，拖动裁剪，单击清框。')}
     <div class="proof-grid">
@@ -97,6 +98,7 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
             <p class="mono muted" id="proof-path"></p>
             <button class="btn ink wide" id="proof-export">E　导出通过项</button>
             <button class="btn wide" id="proof-last-export" hidden>打开刚导出的文件夹</button>
+            <button class="btn wide" id="proof-link-export" hidden>将导出目录加入图库</button>
             <button class="btn wide" id="proof-crop">用 AI 裁剪通过项</button>
           </div>
         </div>
@@ -268,7 +270,7 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
     conflict.hidden = true;
     conflict.textContent = '';
     if (!same) {
-      control('last-export').hidden = true;
+      control('link-export').hidden = control('last-export').hidden = true;
       single.parentElement!.hidden = !desktop || !!plan || next.scope !== JSON.stringify(['gallery', '', 'gallery']);
       single.checked = !single.parentElement!.hidden;
     }
@@ -277,6 +279,9 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
     if (!same) parent.value = session ? localStorage.getItem('framesift.output.' + session.plan.id) ?? '' : '';
     group = next;
     marks = saved.marks;
+    for (const image of next.images) {
+      if (image.galleryKey && marks[image.id]) metadata.status(image.galleryKey, marks[image.id]!.decision);
+    }
     tag.value = saved.label;
     undo.length = 0;
     if (position) {
@@ -499,6 +504,7 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
     undo.push({ item, before });
     if (undo.length > 30) undo.shift();
     marks = { ...marks, [item.id]: mark };
+    if (item.galleryKey) metadata.status(item.galleryKey, mark.decision);
   }
 
   control('undo').onclick = () => run(app, () => perform(async () => {
@@ -513,6 +519,7 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
       delete updated[item.id];
       marks = updated;
     }
+    if (item.galleryKey) metadata.status(item.galleryKey, before?.decision ?? '待审');
     undo.pop();
     if (!list.includes(item)) { list = active.images; revisit = false; }
     show(list.indexOf(item));
@@ -572,6 +579,7 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
     const active = group;
     if (!active || !await confirmAction('清除「' + active.name + '」的全部判定和裁剪框？原图及已导出文件会保留。')) return;
     await app.storage.resetReview(active);
+    for (const image of active.images) if (image.galleryKey) metadata.status(image.galleryKey, '待审');
     marks = {};
     tag.value = active.tag;
     undo.length = 0;
@@ -592,6 +600,8 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
       : await exportImages(tag.value, passed, marks, projectName(app.project));
     if (session) localStorage.setItem('framesift.output.' + session.plan.id, parent.value.trim());
     if (folderMode() && path) {
+      control('link-export').hidden = false;
+      control('link-export').onclick = () => run(app, () => link(path));
       const target = control('last-export');
       target.hidden = false;
       target.title = path;

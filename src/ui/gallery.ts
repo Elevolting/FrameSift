@@ -1,3 +1,7 @@
+import { galleryThumbs } from './gallery-thumbs';
+import { galleryDesk, toolbar } from './gallery-desk';
+import type { Meta } from './gallery-meta';
+import { previewKeys, actions, recordUndo } from './gallery-actions';
 import { galleryScroll } from './gallery-scroll';
 import { gallerySelection, confirmRemoval } from './gallery-selection';
 import { galleryLocation } from './gallery-location';
@@ -11,7 +15,7 @@ import { exportZipSelection } from './zip-export';
 import type { GalleryItem } from '../core/types';
 import { canvasOf, contextOf } from '../core/video';
 import type { App } from './common';
-import { blobImage, button, clearURLs, clock, createDialog, element, query, rolePill, run, sectionHeading, selectOptions } from './common';
+import { blobImage, button, clearURLs, clock, createDialog, element, query, rolePill, run, selectOptions } from './common';
 
 const PAGE_SIZE = 60;
 const SCAN_CHUNK_SIZE = 12;
@@ -60,9 +64,9 @@ function clusterRoot(parents: readonly number[], index: number): number {
   return index;
 }
 
-export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof imageReview>, crop: (files: LibraryFile[]) => void) {
+export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof imageReview>, crop: (files: LibraryFile[]) => void, meta: Meta) {
   root.innerHTML = `
-    ${sectionHeading('图库', '选择视频或外置文件夹，直接人工终审或 AI 裁剪。')}
+    ${toolbar}
     <div class="library-layout">
     <aside id="library-side" class="panel"></aside>
     <section id="library-panel" class="panel" hidden></section>
@@ -105,7 +109,15 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
       <footer class="panel-foot gallery-pagination muted" id="gallery-progress" hidden></footer>
     </section></div>`;
   const container = query(root, '#gallery-grid');
-  const sources = library(root, app, render, review.fromFolder, review.plan, review.pickedPlan, crop);
+  const desk = galleryDesk(root, app, meta, {
+    path: ():string => sources.path(),
+    refresh: async ():Promise<void> => sources.reload(),
+    redraw: ():void => sources.redraw(),
+    create: () => query(root,'#library-new').click(),
+  }, review.pickedPlan);
+  const sources = library(root, app, render, review.fromFolder, review.plan, review.pickedPlan, crop, desk);
+  container.oncontextmenu = e => actions(e,[{id:'refresh',label:'刷新',click:render},
+    ...(desktop?[{id:'new',label:'新建文件夹',click:()=>query(root,'#library-new').click()}]:[])]);
   const ai = query<HTMLButtonElement>(root, '#gallery-crop');
   const role = query<HTMLSelectElement>(root, '#gallery-role');
   const count = query(root, '#gallery-count');
@@ -117,12 +129,12 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
   const scanButton = query<HTMLButtonElement>(root, '#gallery-scan');
   const duplicateOnly = query<HTMLInputElement>(root, '#gallery-duplicate-only');
   const scanStatus = query(root, '#gallery-scan-status');
-  const selection = gallerySelection<GalleryItem>(app, 'gallery', container, app.project ? '批量移出' : '批量删除', removeImages, sources.updatePlan);
+  const selection = gallerySelection<GalleryItem>(desk, app, 'gallery', container, app.project ? '批量移出' : '批量删除', removeImages, sources.updatePlan);
   const pagination = galleryScroll(query(root, '#gallery-progress'), appendPage);
   const modal = createDialog('gallery-preview', '裁剪预览');
   const body = element('div', 'panel-body stack', '');
   modal.append(body);
-  const urls: string[] = [];
+  const thumbs = galleryThumbs();
   const previewURLs: string[] = [];
   const hashCache = new WeakMap<Blob, bigint>();
   let active = false;
@@ -283,7 +295,7 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
   async function removeImages(selected: readonly GalleryItem[]): Promise<void> {
     if (exporting) throw new Error('请等待本次导出或送审结束。');
     const warning = app.project ? '只移除工作区图库记录，保留磁盘文件。'
-      : '删除应用内图片，可能是唯一副本。源视频和已导出文件会保留。关闭撤销通知或退出程序后无法撤销。';
+      : '删除应用内图片，可能是唯一副本。源视频和已导出文件会保留。可从本次会话的最近 20 条操作中撤销。';
     const names = selected.map(item => `${item.source.name} · ${clock(item.time)} · ${item.width}×${item.height} · ${item.label}`);
     if (!await confirmRemoval(app.project ? '移出工作区图库' : '删除本机图库图片', warning, names)) return;
     const previous = shownCount;
@@ -295,18 +307,20 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
       }
     }
     const restore = await app.storage.removeImages(selected);
+    desk.remove(selected.map(item => item.id));
     await reload();
     const undo = button('gallery-undo-' + crypto.randomUUID(), '撤销删除', 'btn');
     undo.onclick = () => run(app, async () => {
       undo.disabled = true;
       try {
         await restore();
+        undo.dispatchEvent(new Event('completed'));
         undo.closest('.notice')?.remove();
         await reload();
         app.notice(`已恢复 ${selected.length} 张图库图片`, 'ok');
       } finally { undo.disabled = false; }
     });
-    app.notice(`${app.project ? '已移出工作区图库' : '已删除本机图库图片'} · ${selected.length} 张`, 'ok', undo);
+    recordUndo(app,`${app.project ? '已移出工作区图库' : '已删除本机图库图片'} · ${selected.length} 张`,undo);
   }
 
   function removeAction(item: GalleryItem, id: string): HTMLButtonElement {
@@ -341,13 +355,15 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
       if (badges.childElementCount) body.append(badges);
     }
     body.append(file, actions);
-    modal.showModal();
+    const i = items.indexOf(item);
+    previewKeys(modal,step=>preview(items[i+step]!),i,items.length);
+    if (!modal.open) modal.showModal();
   }
 
   function clearGallery(): void {
     if (modal.open) modal.close();
     clearURLs(previewURLs);
-    clearURLs(urls);
+    thumbs.reset();
     body.replaceChildren();
     container.replaceChildren();
     selection.reset([]);
@@ -364,9 +380,11 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
       selection.attach(card, shownCount + index, item.source.name + ' · ' + clock(item.time));
       const media = button('gallery-preview-' + item.id, '', 'gallery-image-button');
       media.setAttribute('aria-label', `放大预览 ${item.label} ${clock(item.time)}`);
-      const image = blobImage(item.png, item.label, '', urls);
+      const image = element('img','','');
+      image.alt=item.label;
       image.width = item.width;
       image.height = item.height;
+      thumbs.attach(image,async()=>({blob:item.png,width:item.width,height:item.height}));
       image.setAttribute('loading', 'lazy');
       media.append(image);
       media.onclick = () => preview(item);
@@ -392,6 +410,13 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
       links.append(removeAction(item, 'gallery-remove-' + item.id));
       meta.append(row, details, links);
       card.append(media, meta);
+      const i = shownCount + index;
+      desk.card(card,item,()=>selection.selected(i),()=>selection.focus(i),()=>[
+        {id:'preview',label:'预览',click:()=>media.click()},
+        {id:'locate',label:'查看位置',click:()=>preview(item)},
+        {id:'crop',label:'AI 裁剪',click:()=>ai.click()},
+        {id:'remove',label:'删除当前列表所选 · ' + selection.picked().length,click:()=>query(root,'#gallery-remove-selected').click()},
+      ]);
       return card;
     }));
     shownCount += page.length;
@@ -407,8 +432,8 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
     const sourceItems = app.state.gallery.filter(item => !id || (id === 'images' ? item.source.kind === 'image' : item.source.id === id));
     const roles = new Map(sourceItems.map(item => [roleKey(item), item.label]));
     selectOptions(role, [['', '全部角色'], ...roles]);
-    const next = datasetItems(sourceItems.filter(item => !role.value || roleKey(item) === role.value), 0)
-      .sort((a, b) => b.createdAt - a.createdAt);
+    const next = desk.view.arrange(datasetItems(sourceItems.filter(item => !role.value || roleKey(item) === role.value), 0)
+      .sort((a, b) => b.createdAt - a.createdAt));
     if (next.length !== scope.length || next.some((item, index) => item.id !== scope[index]!.id || item.png !== scope[index]!.png)) {
       scanning = null;
       duplicates = null;
@@ -460,6 +485,13 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
     body.replaceChildren();
   };
 
-  return { local: () => { role.value = ''; duplicateOnly.checked = false; sources.local(); }, busy: () => exporting || selection.busy() || sources.busy(), refresh: render, show: () => { active = true; render(); },
-    hide: () => { sources.hide(); active = false; scanning = null; clearGallery(); } };
+  let position = 0;
+  let loaded = 0;
+  return { link: async (path:string) => { app.go('gallery'); await sources.link(path); }, local: () => { role.value = ''; duplicateOnly.checked = false; sources.local(); }, busy: () => desk.busy() || exporting || selection.busy() || sources.busy(), refresh: render, show: () => {
+      active = true;
+      render();
+      while (shownCount < Math.min(loaded,items.length)) appendPage();
+      if (!sources.path()) requestAnimationFrame(()=>window.scrollTo(0,position));
+    },
+    hide: () => { position = scrollY; loaded = shownCount; sources.hide(); active = false; scanning = null; clearGallery(); } };
 }

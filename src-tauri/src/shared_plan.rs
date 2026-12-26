@@ -240,6 +240,16 @@ pub fn shared_list(workspace: PathBuf) -> Result<Value, String> {
     Ok(json!({"plans":plans}))
 }
 
+pub fn status(input: Open) -> Result<Value,String> {
+    let doc = shared_open(input.workspace.clone(),input.plan_id)?;
+    let progress = review_state::read(&input.workspace, &format!("plan:{}",doc.id))?;
+    let rows = doc.rows.into_iter().map(|row| {
+        let mark = progress.mark(&row.id);
+        json!({"id":row.id,"entry":row.entry,"decision":mark.map(|m|m.decision).unwrap_or(Decision::Pending),"crop":mark.and_then(|m|m.crop)})
+    }).collect::<Vec<_>>();
+    Ok(json!({"plan_id":doc.id,"name":doc.name,"revision":progress.revision,"items":rows}))
+}
+
 pub fn group(input: Open) -> Result<Group, String> {
     let doc = shared_open(input.workspace.clone(), input.plan_id)?;
     let scope = format!("plan:{}", doc.id);
