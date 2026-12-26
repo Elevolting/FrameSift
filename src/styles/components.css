@@ -287,8 +287,10 @@ tbody tr:last-child td { border-bottom: 0; }
 .library-layout { display: grid; grid-template-columns: clamp(225px, 21vw, 290px) minmax(0, 1fr); gap: 16px; align-items: start; }
 #library-side { position: sticky; top: 80px; }
 #library-side .panel-head { padding-inline: 12px; }
+#library-side .panel-head .btn { font-size: 13px; padding-inline: 9px; }
+#new-folder form > .row { align-items: end; flex-wrap: wrap; }
 .library-body { padding: 12px; }
-#library-list { margin-top: 10px; max-height: calc(100dvh - 225px); overflow: auto; scrollbar-width: thin; }
+#library-list { margin-top: 10px; max-height: calc(100dvh - 265px); overflow: auto; scrollbar-width: thin; }
 #library-list h3 { margin: 15px 8px 6px; color: var(--muted); font-size: 12px; }
 #library-list p { margin-inline: 8px; font-size: 12px; }
 .source-entry { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px; border: 0; border-radius: 6px; background: none; font-size: 13px; text-align: left; }

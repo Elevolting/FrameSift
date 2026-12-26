@@ -3,7 +3,7 @@ import type { InputImage } from './image-review';
 import { native } from './runtime';
 
 export interface LibraryFile { path: string; stamp?: string; paired?: boolean; folder?: string; load: () => Promise<InputImage> }
-export interface Library { directory: string; files: LibraryFile[] }
+export interface Library { directory: string; folders: string[]; files: LibraryFile[] }
 
 const key = 'framesift.library.folders.v1';
 
@@ -20,16 +20,18 @@ export function remember(paths: string[]): void {
 export function browserLibrary(files: File[]): Library {
   const directory = files[0]!.webkitRelativePath.split('/')[0]!;
   const entries = fileInputs(files).filter(f => image.test(f.path) && !/(^|\/)(\.framesift|\.framesift-plans|\.web-review|__MACOSX|\.git)\//.test(f.path));
-  return { directory, files: entries.map(file => ({ path: file.path.slice(directory.length + 1), folder: directory, load: async () => file })) };
+  return { directory, folders: [], files: entries.map(file => ({ path: file.path.slice(directory.length + 1), folder: directory, load: async () => file })) };
 }
 
 export async function desktopLibrary(directory: string): Promise<Library> {
-  const files = await native<{ key: string; id: string; caption: boolean }[]>('library_list', { directory });
+  const result = await native<{ files: { key: string; id: string; caption: boolean }[]; folders: string[] }>('library_list', { directory });
+  if (!result || !Array.isArray(result.folders) || result.folders.some(s => typeof s !== 'string' || !s)) throw new Error('子目录清单无效');
+  const { files } = result;
   if (!Array.isArray(files) || files.some(f => !f || typeof f.key !== 'string' || !image.test(f.key)
     || !/^[a-f0-9]{64}$/.test(f.id) || typeof f.caption !== 'boolean')) throw new Error('图片目录清单无效');
   const folder = directory.split(/[\\/]/).at(-1) || 'images';
   const sorter = new Intl.Collator('zh-CN', { numeric: true });
-  return { directory, files: files.sort((a, b) => sorter.compare(a.key, b.key)).map(({ key: path, id, caption: paired }) => ({
+  return { directory, folders: result.folders.sort(sorter.compare), files: files.sort((a, b) => sorter.compare(a.key, b.key)).map(({ key: path, id, caption: paired }) => ({
     path, folder, stamp: id, paired,
     async load() {
       const read = async (caption: boolean) => new Blob([await native<ArrayBuffer>('library_read', { directory, key: path, caption, expected: id })]);

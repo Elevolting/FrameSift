@@ -892,13 +892,14 @@ dependencies = [
 
 [[package]]
 name = "framesift"
-version = "1.4.5"
+version = "1.4.6"
 dependencies = [
  "base64 0.22.1",
  "flate2",
  "image",
  "reqwest 0.12.28",
  "rmcp",
+ "same-file",
  "serde",
  "serde_json",
  "sha2",

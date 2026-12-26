@@ -1,3 +1,5 @@
+import { folderDialog, folderUndo } from './gallery-folders';
+import { galleryScroll } from './gallery-scroll';
 import { gallerySelection, confirmRemoval } from './gallery-selection';
 import { gallerySources } from '../core/gallery-sources';
 import { imageBlob, resizeImage } from '../core/video';
@@ -20,7 +22,10 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
   const local = query(root, '#gallery-local');
   const panel = query(root, '#library-panel');
   sidebar.innerHTML = `
-    <header class="panel-head"><h2>图库来源</h2><button class="btn" id="library-add">${icon('folder')}添加文件夹</button></header>
+    <header class="panel-head wrap"><h2>图库来源</h2>
+      <div class="row wrap"><button class="btn" id="library-add">${icon('folder')}添加文件夹</button>
+        <button class="btn" id="library-new" title="新建文件夹 (Ctrl+Shift+N)" ${desktop ? '' : 'hidden'}>新建文件夹</button></div>
+    </header>
     <input id="library-picker" type="file" webkitdirectory multiple hidden>
     <div class="library-body">
       <label class="field"><input type="search" id="library-find" placeholder="搜索来源或文件夹" aria-label="搜索来源或文件夹"></label>
@@ -28,6 +33,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     </div>`;
   panel.innerHTML = `
     <header class="panel-head wrap">
+      <button class="btn" id="library-up" hidden>上一级</button>
       <strong class="truncate grow" id="library-path"></strong>
       <div class="row wrap">
         <button class="btn" id="library-plan" ${desktop ? '' : 'hidden'} title="加入当前目录和所有子目录中的图片">新建终审计划</button>
@@ -45,7 +51,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
       </div>
     </div>
     <div class="masonry" id="library-grid"></div>
-    <footer class="panel-foot gallery-pagination"><button class="btn" id="library-more">加载更多</button></footer>`;
+    <footer class="panel-foot gallery-pagination muted" id="library-progress" hidden></footer>`;
   const field = <T extends HTMLElement>(id: string) => query<T>(root, '#library-' + id);
   const list = field('list');
   const find = field<HTMLInputElement>('find');
@@ -57,7 +63,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     planButton.title = amount ? '仅加入选中的图片' : filter.value.trim() ? '请先选择筛选结果中的图片' : '加入当前目录和所有子目录中的图片';
     planButton.disabled = !amount && !!filter.value.trim();
   }) : null;
-  const more = field('more');
+  const pagination = galleryScroll(field('progress'), () => run(app, () => append(PAGE_SIZE)));
   const picker = field<HTMLInputElement>('picker');
   const proof = field<HTMLButtonElement>('review');
   const ai = field<HTMLButtonElement>('crop');
@@ -103,6 +109,8 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
   function renderList(): void {
     local.hidden = !!current;
     panel.hidden = !current;
+    field('up').hidden = !subfolder;
+    field('forget').hidden = !!subfolder;
     const keyword = find.value.trim().toLowerCase();
     list.replaceChildren();
     function entry(id: string, label: string, count: string, chosen: boolean, select: () => void): HTMLButtonElement {
@@ -117,9 +125,9 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     entry('home', localLabel, String(app.state.gallery.length), !current && !source, () => showLocal(''));
     list.append(element('h3', '', '外置文件夹'));
     paths.forEach((path, i) => {
-      if (path.toLowerCase().includes(keyword)) entry('folder-' + i, path, '›', current === path && !subfolder, () => run(app, () => open(path)));
+      if (path.toLowerCase().includes(keyword)) entry('folder-' + i, path, '›', current === path && !subfolder, () => run(app, () => open(path, '')));
       if (path !== current || !selected) return;
-      const groups = new Map<string, number>();
+      const groups = new Map<string, number>(selected.folders.map(name => [name, 0]));
       for (const file of selected.files) {
         const part = file.path.split('/');
         for (let depth = 1; depth < part.length; depth++) {
@@ -133,10 +141,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
         const parent = parts.slice(0, -1).join('/');
         if (parent && !keyword && subfolder !== parent && !subfolder.startsWith(parent + '/')) return;
         entry('child-' + j, name, String(n), name === subfolder, () => {
-          subfolder = name;
-          filter.value = '';
-          renderList();
-          renderFiles(PAGE_SIZE);
+          navigate(name);
         });
         const node = list.lastElementChild as HTMLElement;
         node.style.paddingLeft = Math.min(60, 8 + parts.length * 14) + 'px';
@@ -179,6 +184,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
   }
 
   function clear(): void {
+    pagination.pause();
     grid.style.removeProperty('min-height');
     clearURLs(urls);
     grid.replaceChildren();
@@ -237,18 +243,15 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
   async function append(limit: number): Promise<void> {
     const token = generation;
     const page = files.slice(shown, shown + limit);
-    more.parentElement!.hidden = true;
     for (const file of page) {
-      const i = shown++;
+      const i = shown;
       const card = element('article', 'gallery-card', '');
-      selection?.attach(card, i, file.path);
       const media = button('library-image-' + i, '', 'gallery-image-button');
       const meta = element('div', 'gallery-meta row spaced', '');
       const name = element('span', 'truncate muted', file.path);
       name.title = file.path;
       meta.append(name, reveal(file, 'library-reveal-' + i));
       card.append(media, meta);
-      grid.append(card);
       try {
         const item = await file.load();
         if (token !== generation) return;
@@ -278,8 +281,11 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
         if (token !== generation) return;
         media.textContent = String(error);
       }
+      selection?.attach(card, i, file.path);
+      grid.append(card);
+      shown++;
     }
-    more.parentElement!.hidden = shown >= files.length;
+    pagination.ready(shown, files.length);
   }
 
   function renderFiles(limit: number): void {
@@ -288,7 +294,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     clear();
     if (height) grid.style.minHeight = height + 'px';
     const keyword = filter.value.trim().toLowerCase();
-    const path = subfolder ? current + (desktop ? '\\' : '/') + subfolder : current;
+    const path = currentPath();
     field('path').textContent = field('path').title = path;
     field<HTMLButtonElement>('plan').disabled = !!keyword;
     files = selected?.files.filter(file => (!subfolder || file.path.startsWith(subfolder + '/')) && file.path.toLowerCase().includes(keyword)) ?? [];
@@ -302,24 +308,40 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     });
   }
 
-  async function open(path: string): Promise<void> {
+  function currentPath(): string {
+    if (!subfolder) return current;
+    return desktop ? joinFile(current, subfolder) : current + '/' + subfolder;
+  }
+
+  function navigate(name: string): void {
+    subfolder = name;
+    filter.value = '';
+    renderList();
+    renderFiles(PAGE_SIZE);
+    window.scrollTo(0, 0);
+  }
+
+  async function open(path: string, child: string): Promise<void> {
     const token = ++generation;
     current = path;
-    subfolder = '';
+    subfolder = child;
     source = '';
     selected = null;
     filter.value = '';
     clear();
     renderList();
-    field('path').textContent = field('path').title = path;
+    field('path').textContent = field('path').title = currentPath();
     field<HTMLButtonElement>('plan').disabled = proof.disabled = ai.disabled = true;
-    more.parentElement!.hidden = true;
     field('total').textContent = '读取中…';
     try {
       const result = desktop ? await desktopLibrary(path) : browser.get(path);
       if (token !== generation) return;
       if (!result) throw new Error('请重新选择文件夹');
       selected = result;
+      if (desktop && child && !selected.folders.includes(child)) {
+        app.notice('子目录已不存在，已返回关联目录。', 'info');
+        subfolder = '';
+      }
       renderList();
       renderFiles(PAGE_SIZE);
     } catch (error) {
@@ -332,7 +354,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
   async function add(path: string): Promise<void> {
     paths = [path, ...paths.filter(p => p.toLowerCase() !== path.toLowerCase())];
     if (desktop) remember(paths);
-    await open(path);
+    await open(path, '');
   }
 
   field('add').onclick = () => {
@@ -351,27 +373,60 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
   modal.onclose = () => { clearURLs(previewURLs); body.replaceChildren(); };
   find.oninput = renderList;
   filter.oninput = () => { if (selected) renderFiles(PAGE_SIZE); };
-  more.onclick = () => run(app, () => append(PAGE_SIZE));
   proof.onclick = () => run(app, () => review(selection?.targets() ?? files));
   ai.onclick = () => crop(selection?.targets() ?? files);
   field('open').hidden = field('reload').hidden = !desktop;
   planButton.onclick = () => run(app, async () => {
     const chosen = selection?.picked() ?? [];
-    if (!chosen.length) return plan([subfolder ? current + '\\' + subfolder.replaceAll('/', '\\') : current], []);
+    if (!chosen.length) return plan([currentPath()], []);
     const files = chosen.map(file => {
       if (!file.stamp || file.paired === undefined) throw new Error('图片信息缺失，请刷新目录。');
       return { directory: current, key: file.path, id: file.stamp, caption: file.paired };
     });
     pickedPlan({ ids: [], files });
   });
-  field('open').onclick = () => run(app, () => native<void>('workspace_open', { directory: subfolder ? current + '\\' + subfolder : current, child: '' }));
-  field('reload').onclick = () => run(app, () => open(current));
+  field('open').onclick = () => run(app, () => native<void>('workspace_open', { directory: currentPath(), child: '' }));
+  field('reload').onclick = () => run(app, () => open(current, subfolder));
+  field('up').onclick = () => navigate(subfolder.split('/').slice(0, -1).join('/'));
   field('forget').onclick = () => {
-    paths = paths.filter(path => path !== current);
+    const previous = current;
+    paths = paths.filter(path => path !== previous);
     if (desktop) remember(paths);
-    browser.delete(current);
+    browser.delete(previous);
     showLocal('');
+    if (desktop) folderUndo(app, '已移除入口，原文件保留 · ' + previous, '撤销移除入口', () => add(previous));
   };
+
+  if (desktop) {
+    const key = (path: string) => path.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase();
+    const create = folderDialog(app, async path => {
+      find.value = '';
+      window.scrollTo(0, 0);
+      const parent = paths.filter(root => key(path).startsWith(key(root) + '\\')).sort((a, b) => b.length - a.length)[0];
+      if (parent) {
+        const child = path.slice(key(parent).length + 1).replaceAll('\\', '/');
+        await open(parent, child);
+      } else await add(path);
+    }, async path => {
+      const here = currentPath();
+      paths = paths.filter(root => key(root) !== key(path));
+      remember(paths);
+      if (key(current) === key(path)) showLocal('');
+      else if (current && key(path).startsWith(key(current) + '\\')) {
+        const child = key(here) === key(path) ? subfolder.split('/').slice(0, -1).join('/') : subfolder;
+        await open(current, child);
+      } else renderList();
+      app.notice('已撤销新建 · ' + path, 'ok');
+    });
+    field('new').onclick = () => create(currentPath() || (typeof app.state.directory === 'string' ? app.state.directory : ''));
+    window.addEventListener('keydown', event => {
+      if (!active || event.defaultPrevented || event.repeat || event.altKey || event.metaKey || document.querySelector('dialog[open]')) return;
+      if (event.ctrlKey && event.shiftKey && event.code === 'KeyN') {
+        event.preventDefault();
+        field('new').click();
+      }
+    });
+  }
   return {
     busy: () => selection?.busy() ?? false,
     source: () => source,
@@ -382,7 +437,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
       renderList();
       if (!active && current) {
         if (selected) renderFiles(PAGE_SIZE);
-        else run(app, () => open(current));
+        else run(app, () => open(current, subfolder));
       }
       active = true;
       return !current;

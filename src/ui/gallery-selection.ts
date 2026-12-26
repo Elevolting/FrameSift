@@ -120,9 +120,12 @@ export function gallerySelection<T>(app: App, prefix: string, grid: HTMLElement,
     if (event.defaultPrevented || event.repeat || busy || event.altKey || event.shiftKey || event.metaKey ||
         !grid.getClientRects().length || document.querySelector('dialog[open]') ||
         (event.target instanceof Element && event.target.closest('input:not([type=checkbox]),textarea,select,[contenteditable]'))) return;
-    if (prefix === 'gallery' && event.ctrlKey && event.code === 'KeyZ') {
-      const undo = document.querySelector<HTMLButtonElement>('#notifications [id^="gallery-undo-"]:enabled');
-      if (undo) { event.preventDefault(); undo.click(); }
+    if (event.ctrlKey && event.code === 'KeyZ') {
+      const undo = document.querySelector<HTMLButtonElement>('#notifications [id^="gallery-undo-"]');
+      if (undo && (prefix === 'gallery' || undo.id.startsWith('gallery-undo-folder-'))) {
+        event.preventDefault();
+        undo.click();
+      }
     }
     if (bar.hidden) return;
     if (event.ctrlKey && event.code === 'KeyA') { event.preventDefault(); all.click(); }

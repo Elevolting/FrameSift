@@ -6,18 +6,31 @@ use std::path::{Component, Path, PathBuf};
 use tauri::ipc::Response;
 use walkdir::WalkDir;
 
+pub(crate) fn reserved(name: &str) -> bool {
+    [
+        ".framesift",
+        ".web-review",
+        "__MACOSX",
+        ".git",
+        ".framesift-plans",
+    ]
+    .iter()
+    .any(|key| name.eq_ignore_ascii_case(key))
+}
+
 pub(crate) fn scan(directory: &Path) -> Result<Vec<String>, String> {
+    Ok(scan_tree(directory)?.0)
+}
+
+fn scan_tree(directory: &Path) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut folders = Vec::new();
     let base = workspace::root(directory)?;
     let mut files = Vec::new();
     for entry in WalkDir::new(&base).into_iter().filter_entry(|entry| {
-        entry.depth() == 0
-            || !matches!(
-                entry.file_name().to_str(),
-                Some(".framesift" | ".web-review" | "__MACOSX" | ".git" | ".framesift-plans")
-            )
+        entry.depth() == 0 || !entry.file_name().to_str().is_some_and(reserved)
     }) {
         let entry = entry.map_err(|e| format!("扫描 {} 失败：{e}", directory.display()))?;
-        if !entry.file_type().is_file() {
+        if entry.depth() == 0 || entry.file_type().is_symlink() {
             continue;
         }
         let key = entry
@@ -27,18 +40,33 @@ pub(crate) fn scan(directory: &Path) -> Result<Vec<String>, String> {
             .to_str()
             .ok_or("文件名编码无效")?
             .replace('\\', "/");
-        if image(&key) || key.to_ascii_lowercase().ends_with(".txt") {
+        if entry.file_type().is_dir() {
+            folders.push(key);
+        } else if entry.file_type().is_file()
+            && (image(&key) || key.to_ascii_lowercase().ends_with(".txt"))
+        {
             files.push(key);
         }
     }
-    Ok(files)
+    Ok((files, folders))
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct Listing {
+    files: Vec<crate::plan::Entry>,
+    folders: Vec<String>,
 }
 
 #[tauri::command]
-pub(crate) async fn library_list(directory: PathBuf) -> Result<Vec<crate::plan::Entry>, String> {
-    tauri::async_runtime::spawn_blocking(move || crate::plan::entries_in(vec![directory]))
-        .await
-        .map_err(|e| format!("扫描中断：{e}"))?
+pub(crate) async fn library_list(directory: PathBuf) -> Result<Listing, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (keys, folders) = scan_tree(&directory)?;
+        let files =
+            crate::plan::entries_for(directory, keys, &mut std::collections::HashSet::new())?;
+        Ok(Listing { files, folders })
+    })
+    .await
+    .map_err(|e| format!("扫描中断：{e}"))?
 }
 
 pub(crate) fn resolve(directory: &Path, key: &str) -> Result<PathBuf, String> {
