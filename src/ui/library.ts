@@ -3,7 +3,8 @@ import { icon } from '../brand/logo';
 import { browserLibrary, desktopLibrary, folders, remember } from '../core/library';
 import type { Library, LibraryFile } from '../core/library';
 import { chooseDesktopDirectory, desktop, native, saveDesktopDirectory } from '../core/runtime';
-import { blobImage, button, clearURLs, createDialog, element, query, run } from './common';
+import { digestFromBlob, joinFile } from './gallery-location';
+import { confirmAction, blobImage, button, clearURLs, createDialog, element, query, run } from './common';
 import type { Directory } from '../core/types';
 import type { App } from './common';
 
@@ -117,7 +118,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
         if (!keyword) query(node, '.source-name').textContent = parts.at(-1)!;
       });
     });
-    if (!paths.length) list.append(element('p', 'muted', desktop ? '只读取原图，不移动文件。' : '仅在本次打开期间可用。'));
+    if (!paths.length) list.append(element('p', 'muted', desktop ? '关联原目录，添加时不复制图片。' : '仅在本次打开期间可用。'));
     const sources = new Map<string, { name: string; count: number }>();
     for (const { source: item } of app.state.gallery) {
       const name = item.kind === 'image' ? '图片裁剪' : item.name;
@@ -144,6 +145,24 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     return action;
   }
 
+  function recycle(file: LibraryFile, id: string, expected: Promise<string>): HTMLButtonElement {
+    const action = button(id, '删除文件', 'table-link gallery-delete');
+    action.hidden = !desktop;
+    const directory = current;
+    action.onclick = () => run(app, async () => {
+      if (!await confirmAction('将这张图片移入 Windows 回收站？配对 TXT 会保留。\n' + joinFile(directory, file.path))) return;
+      if (modal.open) modal.close();
+      await native<void>('gallery_recycle', { directory, key: file.path, hash: await expected });
+      if (current === directory && selected) {
+        selected = { ...selected, files: selected.files.filter(entry => entry.path !== file.path) };
+        renderList();
+        renderFiles();
+      }
+      app.notice('已移入回收站 · ' + file.path, 'ok');
+    });
+    return action;
+  }
+
   async function append(): Promise<void> {
     const token = generation;
     const page = files.slice(shown, shown + 48);
@@ -163,6 +182,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
         if (token !== generation) return;
         const thumb = await imageBlob(await resizeImage(item.blob, 520), 'image/png');
         if (token !== generation) return;
+        if (desktop) meta.append(recycle(file, 'library-delete-' + i, digestFromBlob(item.blob)));
         const img = blobImage(thumb, file.path, '', urls);
         img.loading = 'lazy';
         img.onerror = () => { media.textContent = '无法解码 · ' + file.path; };
@@ -174,7 +194,9 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
           const one = button('library-one-crop', 'AI 裁剪', 'btn');
           one.onclick = () => { modal.close(); crop([file]); };
           actions.append(one, reveal(file, 'library-one-reveal'));
-          body.replaceChildren(blobImage(original.blob, file.path, 'preview-large', previewURLs), element('p', 'muted', file.path), actions);
+          if (desktop) actions.append(recycle(file, 'library-one-delete', digestFromBlob(original.blob)));
+          const path = desktop ? joinFile(current, file.path) : current + '/' + file.path;
+          body.replaceChildren(blobImage(original.blob, file.path, 'preview-large', previewURLs), element('p', 'muted', path), actions);
           modal.showModal();
         });
       } catch (error) {
@@ -235,7 +257,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
   field('add').onclick = () => {
     if (!desktop) { picker.value = ''; picker.click(); return; }
     run(app, async () => {
-      const path = await chooseDesktopDirectory('添加外置图片文件夹（只读）');
+      const path = await chooseDesktopDirectory('添加外置图片文件夹');
       if (path) await add(path);
     });
   };

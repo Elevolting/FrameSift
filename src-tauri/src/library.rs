@@ -93,7 +93,7 @@ pub(crate) fn library_reveal(directory: PathBuf, key: String) -> Result<(), Stri
 }
 
 #[cfg(windows)]
-fn reveal(path: &Path) -> Result<(), String> {
+pub(crate) fn reveal(path: &Path) -> Result<(), String> {
     use std::{
         os::windows::ffi::OsStrExt,
         ptr::{null, null_mut},
@@ -128,7 +128,7 @@ fn reveal(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn reveal(path: &Path) -> Result<(), String> {
+pub(crate) fn reveal(path: &Path) -> Result<(), String> {
     Err(format!("仅支持 Windows 资源管理器定位：{}", path.display()))
 }
 

@@ -11,6 +11,7 @@ mod review_inputs;
 mod review_actions;
 mod workspace;
 mod library;
+mod gallery_files;
 mod plan;
 
 use tauri::{Manager, RunEvent};
@@ -58,6 +59,11 @@ fn main() {
             library::library_list,
             library::library_read,
             library::library_reveal,
+            gallery_files::gallery_matches,
+            gallery_files::gallery_find,
+            gallery_files::gallery_save,
+            gallery_files::gallery_video,
+            gallery_files::gallery_recycle,
         ])
         .build(tauri::generate_context!())
         .expect("FrameSift could not start the desktop application")
