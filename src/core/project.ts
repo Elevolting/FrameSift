@@ -90,6 +90,7 @@ export async function openProject(workspace: Root, create: boolean) {
     workspace, root, id: manifest.id, recordSource, store,
     busy: () => busy,
     sourceCount: () => manifest.sources.length,
+    imagePath: (id: string) => manifest.gallery.find(item => item.id === id)?.file,
     async getGallery(): Promise<GalleryItem[]> {
       const images: GalleryItem[] = [];
       for (const { file, ...item } of manifest.gallery) images.push({ ...item, png: await asset(file, 'image/png') });

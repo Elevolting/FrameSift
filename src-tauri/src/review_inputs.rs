@@ -115,7 +115,7 @@ pub struct Group {
 }
 
 const IMAGE_LIMIT: u64 = 256 * 1024 * 1024;
-fn read_image(reader: impl Read, name: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn read_image(reader: impl Read, name: &str) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     reader
         .take(IMAGE_LIMIT + 1)
@@ -126,7 +126,7 @@ fn read_image(reader: impl Read, name: &str) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
-fn regular(path: &Path) -> Result<File, String> {
+pub(crate) fn regular(path: &Path) -> Result<File, String> {
     let meta = path
         .symlink_metadata()
         .map_err(|e| format!("{}：{e}", path.display()))?;
@@ -169,7 +169,7 @@ fn extension(name: &str) -> String {
     name.rsplit_once('.')
         .map_or(String::new(), |(_, ext)| ext.to_ascii_lowercase())
 }
-fn image(name: &str) -> bool {
+pub(crate) fn image(name: &str) -> bool {
     matches!(
         extension(name).as_str(),
         "jpg" | "jpeg" | "png" | "bmp" | "webp" | "gif" | "avif"

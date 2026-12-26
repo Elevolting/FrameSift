@@ -140,7 +140,7 @@ fn decoded(item: &Picture, bytes: &[u8]) -> Result<DynamicImage, String> {
     }
 }
 
-fn crop(image: &DynamicImage, rect: Rect) -> Result<DynamicImage, String> {
+pub(crate) fn crop(image: &DynamicImage, rect: Rect) -> Result<DynamicImage, String> {
     rect.check(image.width(), image.height())?;
     Ok(image.crop_imm(rect.x, rect.y, rect.width, rect.height))
 }

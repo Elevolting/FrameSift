@@ -331,6 +331,7 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
               <label class="check"><input type="checkbox" id="extract-recaption">裁后独立打标（防同框串标签）</label>
               <label class="field">打标风格<select id="extract-caption-style"></select></label>
             </div>
+            <label class="check"><input type="checkbox" id="extract-direct">完成后将成功裁剪直接存入图库，跳过候选审核</label>
             <div class="row">
               <button type="button" class="btn plum flex" id="start-extract">${icon('sparkle')}开始提取</button>
               <button type="button" class="btn" id="cancel-extract" hidden>取消</button>
@@ -857,6 +858,7 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
     control('extract-source').textContent = source ? `${source.info.name} · ${clock(source.info.duration)}` : '请先在手动取图载入视频';
     control('extract-role-targets').hidden = mode !== 'roles';
     control('text-target-field').hidden = mode !== 'text';
+    control<HTMLInputElement>('extract-direct').disabled = sessionLocked();
     start.disabled = !source || sessionLocked() || (mode === 'roles' ? !roles.length : !desc.value.trim());
     cancel.hidden = controller === null;
     perScene.disabled = !adaptive.checked;
@@ -900,6 +902,7 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
     const threshold = readNumber('scene-threshold', 0.01, 1, false);
     const maxPerScene = adaptive.checked ? readNumber('extract-per-scene', 1, 5, true) : null;
     const useDedup = dedup.checked;
+    const direct = control<HTMLInputElement>('extract-direct').checked;
     const style = recaption.checked ? readCaptionStyle(captionStyle) : null;
     const padding = readNumber('extract-padding', 0, 50, true) / 100;
     const ratio = control<HTMLSelectElement>('extract-ratio').value as Ratio;
@@ -1065,6 +1068,14 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
         if (checkpoint) await checkpoint;
       }
       progress.textContent = `完成 · 成功 ${completed} 帧 · 失败 ${failed} 帧 · ${rows.filter(row => row.item).length} 张候选`;
+      if (direct) {
+        const pending = rows.filter(isPendingCrop);
+        if (pending.length) {
+          await app.saveGallery(pending.map(row => row.item), 'gallery');
+          for (const row of pending) row.status = 'accepted';
+          progress.textContent += ` · 已存入图库 ${pending.length} 张`;
+        }
+      }
       app.notice(progress.textContent, failed ? 'info' : 'ok');
     } catch (error) {
       if (signal.aborted) progress.textContent = `已取消 · 成功 ${completed} 帧 · 失败 ${failed} 帧`;

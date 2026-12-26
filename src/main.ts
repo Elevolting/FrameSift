@@ -14,13 +14,14 @@ import type { App } from './ui/common';
 import { extract } from './ui/extract';
 import { files } from './ui/files';
 import './styles/image-review.css';
+import { imageCrop } from './ui/image-crop';
 import { imageReview } from './ui/image-review';
 import { gallery } from './ui/gallery';
 import { roleLibrary } from './ui/roles';
 import { settings } from './ui/settings';
 import { workbench } from './ui/workbench';
 
-const PAGES: Readonly<Record<Page, string>> = { workbench: '手动取图', extract: 'AI 提取', gallery: '图库', review: '图集终审', files: '文件', settings: '设置' };
+const PAGES: Readonly<Record<Page, string>> = { workbench: '手动取图', extract: 'AI 提取', gallery: '图库', review: '人工终审', files: '文件', settings: '设置' };
 const pageIds = Object.keys(PAGES) as Page[];
 
 async function start(root: HTMLElement): Promise<void> {
@@ -119,7 +120,7 @@ async function start(root: HTMLElement): Promise<void> {
   const app: App = {
     state, storage, registry, project, go, notice,
     output: name => project ? destination(project.root, storage, name) : Promise.resolve(state.directory),
-    busy: () => bench.busy() || batch.busy() || images.busy() || review.busy() || Boolean(project?.busy()),
+    busy: () => bench.busy() || batch.busy() || images.busy() || review.busy() || cropper.busy() || Boolean(project?.busy()),
     async refreshRoles() {
       state.roles = await storage.getRoles();
       bench.refresh();
@@ -154,8 +155,12 @@ async function start(root: HTMLElement): Promise<void> {
     batch.setSource(selected);
   });
   const batch = extract(page('extract'), app, rolesDialog);
-  const review = imageReview(page('review'), app);
-  const images = gallery(page('gallery'), app, review.fromGallery);
+  const cropper: ReturnType<typeof imageCrop> = imageCrop(app, items => review.fromGallery(items), () => {
+    images.local();
+    go('gallery');
+  });
+  const review = imageReview(page('review'), app, cropper.open);
+  const images = gallery(page('gallery'), app, review, cropper.open);
   const fileStatus = files(page('files'), app);
   const keySettings = settings(page('settings'), app);
   for (const id of pageIds) nav(id).onclick = () => go(id);

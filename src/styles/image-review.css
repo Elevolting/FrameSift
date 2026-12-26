@@ -1,7 +1,14 @@
+#plan-paths { max-height: 29vh; overflow: auto; }
+#plan-info { color: var(--danger); overflow-wrap: anywhere; }
+.proof-entry { justify-content: center; margin-top: 12px; }
+#proof-caption { font-size: 12px; }
+#proof-text { margin-top: 6px; max-height: 100px; overflow: auto; overflow-wrap: anywhere; }
+.proof-grid aside .panel-body { gap: 12px; }
 .proof-grid { display: grid; grid-template-columns: minmax(0, 1fr) 302px; gap: 20px; align-items: start; }
-#proof-position { flex: none; }
+#proof-position, #proof-locate { flex: none; }
+#proof-name { margin-right: auto; }
 #proof-stage {
-  --stage: clamp(290px, calc(100dvh - 340px), 1000px);
+  --stage: clamp(290px, calc(100dvh - 304px), 1000px);
   display: grid; place-items: center; height: var(--stage);
   background: #eeedf0; overflow: hidden;
 }

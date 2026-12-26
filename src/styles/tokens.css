@@ -9,16 +9,16 @@
   --line-soft: #eae9ec;
   --wash: #f7f7f8;
   --control: #f1f2f4;
-  --plum: #741a66;
-  --plum-hover: #5d1051;
+  --plum: #6431be;
+  --plum-hover: #50229d;
   --purple: #8842fd;
   --purple-light: #c394ff;
   --tint: #f5efff;
   --ok: #17634d;
   --danger: #9e2939;
-  --display: Georgia, "Songti SC", SimSun, "Noto Serif CJK SC", serif;
+  --display: var(--sans);
   --sans: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
-  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
   --radius: 8px;
   --motion: 160ms ease;
   font: 14px/1.5 var(--sans);
@@ -39,8 +39,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 [hidden] { display: none !important; }
 h1, h2, h3, p { margin: 0; }
 h1, h2 { font-family: var(--display); font-weight: 600; }
-h1 { font-size: clamp(30px, 3.2vw, 44px); line-height: 1.16; letter-spacing: -.045em; }
-h2 { font-size: 20px; letter-spacing: -.025em; line-height: 1.25; }
+h1 { font-size: clamp(23px, 2.2vw, 30px); line-height: 1.16; letter-spacing: -.015em; }
+h2 { font-size: 16px; letter-spacing: 0; line-height: 1.25; }
 h3 { font-size: 14px; font-weight: 650; }
 svg { width: 17px; height: 17px; flex: none; }
 img { display: block; max-width: 100%; }

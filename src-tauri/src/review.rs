@@ -71,14 +71,21 @@ pub(crate) fn commit(output: Output, mut temp: NamedTempFile) -> Result<PathBuf,
     if archive.len() < 2 {
         return Err("导出至少需要一张图片和标签文本".into());
     }
-    let count = archive.len() - 1;
-    for i in 0..=count {
+    let last = archive.len() - 1;
+    let mut count = 0;
+    let mut can_caption = false;
+    for i in 0..=last {
         let file = archive.by_index(i).map_err(|e| e.to_string())?;
-        let valid = if i == count {
-            file.name() == format!("{tag}.txt")
+        let valid = if i == last {
+            file.name() == format!("{tag}.txt") && count > 0
+        } else if can_caption && file.name() == format!("{prefix}_{count:04}.txt") {
+            can_caption = false;
+            !file.name().eq_ignore_ascii_case(&format!("{tag}.txt"))
         } else {
+            count += 1;
+            can_caption = true;
             file.name().rsplit_once('.').is_some_and(|(stem, ext)| {
-                stem == format!("{prefix}_{:04}", i + 1)
+                stem == format!("{prefix}_{count:04}")
                     && matches!(
                         ext,
                         "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "avif"
@@ -104,7 +111,7 @@ pub(crate) fn commit(output: Output, mut temp: NamedTempFile) -> Result<PathBuf,
     let parent = destination(&directory, "request")?;
     let path = parent.join(&tag);
     let temp = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
-    for i in 0..=count {
+    for i in 0..=last {
         let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
         let mut image = fs::File::create_new(temp.path().join(file.name()))
             .map_err(|e| format!("创建 {} 失败：{e}", file.name()))?;
@@ -158,6 +165,10 @@ mod tests {
                 zip.start_file(format!("测试项目_{n:04}.png"), opts)
                     .unwrap();
                 zip.write_all(include_bytes!("../icons/icon.png")).unwrap();
+                if n % 2 == 0 {
+                    zip.start_file(format!("测试项目_{n:04}.txt"), opts).unwrap();
+                    zip.write_all(b"caption").unwrap();
+                }
             }
             zip.start_file("demo_shapes.txt", opts).unwrap();
             zip.write_all(b"demo_shapes").unwrap();
@@ -170,7 +181,7 @@ mod tests {
             let path = save(target(), &bytes).unwrap();
             if count < 40 {
                 assert!(path.ends_with("request/demo_shapes"));
-                assert_eq!(fs::read_dir(&path).unwrap().count(), count + 1);
+                assert_eq!(fs::read_dir(&path).unwrap().count(), count + count / 2 + 1);
             } else {
                 assert!(path.ends_with("arch/demo_shapes.zip"));
                 assert_eq!(fs::read(&path).unwrap(), bytes);
