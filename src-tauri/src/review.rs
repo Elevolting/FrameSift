@@ -1,16 +1,18 @@
-use crate::fs_export::save_new_zip;
 use serde::Deserialize;
 use std::fs;
-use std::io::{self, Cursor};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use tauri::ipc::{InvokeBody, Request};
+use tempfile::NamedTempFile;
 use zip::ZipArchive;
 
+pub(crate) const TARGET: usize = 40;
+
 #[derive(Deserialize)]
-struct Output {
-    directory: PathBuf,
-    tag: String,
-    prefix: String,
+pub(crate) struct Output {
+    pub directory: PathBuf,
+    pub tag: String,
+    pub prefix: String,
 }
 
 fn destination(root: &Path, child: &str) -> Result<PathBuf, String> {
@@ -27,22 +29,45 @@ fn destination(root: &Path, child: &str) -> Result<PathBuf, String> {
 }
 
 fn save(output: Output, data: &[u8]) -> Result<PathBuf, String> {
+    let mut temp = stage(&output.directory)?;
+    temp.write_all(data)
+        .map_err(|e| format!("暂存终审文件失败：{e}"))?;
+    commit(output, temp)
+}
+
+pub(crate) fn stage(directory: &Path) -> Result<NamedTempFile, String> {
+    if !directory.is_absolute() || !directory.is_dir() {
+        return Err(format!(
+            "请指定已存在的绝对输出目录：{}",
+            directory.display()
+        ));
+    }
+    NamedTempFile::new_in(directory).map_err(|e| format!("创建终审临时文件失败：{e}"))
+}
+
+pub(crate) fn validate_tag(tag: &str) -> Result<(), String> {
+    if tag.len() > 120
+        || !tag.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || !tag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-()".contains(c))
+        || crate::fs_export::invalid_review_name(tag)
+    {
+        return Err(format!("终审标签无效：{tag}"));
+    }
+    Ok(())
+}
+
+pub(crate) fn commit(output: Output, mut temp: NamedTempFile) -> Result<PathBuf, String> {
     let Output {
         directory,
         tag,
         prefix,
     } = output;
     crate::fs_export::check_label(&prefix)?;
-    if tag.len() > 120
-        || !tag.starts_with(|c: char| c.is_ascii_alphanumeric())
-        || !tag
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_-()".contains(c))
-        || crate::fs_export::invalid_review_name(&tag)
-    {
-        return Err(format!("终审标签无效：{tag}"));
-    }
-    let mut archive = ZipArchive::new(Cursor::new(data)).map_err(|e| e.to_string())?;
+    validate_tag(&tag)?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    let mut archive = ZipArchive::new(temp.as_file_mut()).map_err(|e| e.to_string())?;
     if archive.len() < 2 {
         return Err("导出至少需要一张图片和标签文本".into());
     }
@@ -64,9 +89,16 @@ fn save(output: Output, data: &[u8]) -> Result<PathBuf, String> {
             return Err(format!("终审输出条目无效：{}", file.name()));
         }
     }
-    if count >= 40 {
+    if count >= TARGET {
         let path = destination(&directory, "arch")?.join(format!("{tag}.zip"));
-        save_new_zip(&path, data)?;
+        drop(archive);
+        temp.persist_noclobber(&path).map_err(|e| {
+            format!(
+                "写入 {} 失败，已有成果不会覆盖：{}",
+                path.display(),
+                e.error
+            )
+        })?;
         return Ok(path);
     }
     let parent = destination(&directory, "request")?;
@@ -76,8 +108,7 @@ fn save(output: Output, data: &[u8]) -> Result<PathBuf, String> {
         let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
         let mut image = fs::File::create_new(temp.path().join(file.name()))
             .map_err(|e| format!("创建 {} 失败：{e}", file.name()))?;
-        io::copy(&mut file, &mut image)
-            .map_err(|e| format!("写入 {} 失败：{e}", file.name()))?;
+        io::copy(&mut file, &mut image).map_err(|e| format!("写入 {} 失败：{e}", file.name()))?;
     }
     if path.try_exists().map_err(|e| e.to_string())? {
         return Err(format!(
@@ -108,7 +139,7 @@ pub(crate) async fn export_review(request: Request<'_>) -> Result<PathBuf, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::io::Cursor;
     use zip::write::SimpleFileOptions;
 
     #[test]

@@ -1,3 +1,4 @@
+import { sharedReview } from './shared-review';
 import type { Group, Mark, Decisions } from './image-review';
 import type { Project } from './project';
 import type { Root } from './project-files';
@@ -129,6 +130,7 @@ function readReview(db: IDBDatabase, group: Group): Promise<{ marks: Decisions; 
 
 export async function createStorage(project: Project | null) {
   const db = await openDatabase(project ? DB_NAME + ':' + project.id : DB_NAME);
+  const shared = typeof project?.workspace === 'string' ? sharedReview(project.workspace) : null;
 
   function transact<T>(name: string, mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     return new Promise((resolve, reject) => {
@@ -165,12 +167,19 @@ export async function createStorage(project: Project | null) {
     getDirectory: () => transact<Directory | undefined>('files', 'readonly', store => store.get('directory')),
     putDirectory: (directory: Directory) => transact('files', 'readwrite', store => store.put(directory, 'directory')),
     resetDirectory: () => transact('files', 'readwrite', store => store.delete('directory')),
-    imageReview: (group: Group) => readReview(db, group),
-    saveMark: (scope: string, id: string, mark: Mark | null, label: string) =>
-      transact('files', 'readwrite', store => store.put({ mark, label }, markKey(scope, id))),
+    imageReview: async (group: Group) => {
+      const local = await readReview(db, group);
+      return shared ? shared.open(group, local) : local;
+    },
+    checkReview: (group: Group) => shared ? shared.check(group) : Promise.resolve(),
+    saveMark: (group: Group, id: string, mark: Mark | null, label: string) =>
+      shared ? shared.save(group, { [id]: mark }, label) :
+        transact('files', 'readwrite', store => store.put({ mark, label }, markKey(group.scope, id))),
     saveReviewLabel: (group: Group, label: string) =>
-      transact('files', 'readwrite', store => store.put(label, 'proof-label:' + group.scope + group.key)),
-    resetReview: (group: Group) => transact('files', 'readwrite', store => {
+      shared ? shared.save(group, {}, label) : transact('files', 'readwrite', store => store.put(label, 'proof-label:' + group.scope + group.key)),
+    resetReview: (group: Group) => shared
+      ? shared.save(group, Object.fromEntries(group.images.map(item => [item.id, null])), group.tag)
+      : transact('files', 'readwrite', store => {
       for (const image of group.images) store.put({ mark: null, label: group.tag }, markKey(group.scope, image.id));
       return store.delete('proof-label:' + group.scope + group.key);
     }),

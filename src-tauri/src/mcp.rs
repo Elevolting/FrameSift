@@ -1,6 +1,8 @@
 use crate::{
     ffmpeg::{local_frame, LocalFrame},
-    fs_export, paths, workspace,
+    fs_export, paths, review_actions as review, review_inputs,
+    review_state::Rect,
+    workspace,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rmcp::{
@@ -64,7 +66,7 @@ struct Crop {
     caption: String,
 }
 
-fn project(path: &Path) -> Result<Value, String> {
+pub(crate) fn project(path: &Path) -> Result<Value, String> {
     let base = workspace::root(path)?;
     let index = workspace::file(&base, "project.json")?;
     for name in ["gallery", "sources", "captures", "references"] {
@@ -103,6 +105,10 @@ fn sample(input: &Crop) -> Result<Sample, String> {
         input.time,
         Some([input.x, input.y, input.width, input.height]),
     )?;
+    describe_frame(input, frame)
+}
+
+fn describe_frame(input: &Crop, frame: LocalFrame) -> Result<Sample, String> {
     let name = input
         .video
         .file_name()
@@ -162,14 +168,7 @@ fn capture(
         workspace,
     }: Capture,
 ) -> Result<Value, String> {
-    let Sample {
-        frame,
-        name,
-        bbox,
-        now,
-        mut destination,
-    } = sample(&input)?;
-    let [_, _, w, h] = frame.rect;
+    let sample = sample(&input)?;
     if !workspace.is_absolute() {
         return Err("工作区必须是绝对路径".into());
     }
@@ -182,6 +181,64 @@ fn capture(
     paths::ensure(path, &output.dataset, "dataset")?;
     paths::ensure(path, &output.exports, "exports")?;
     paths::ensure(path, &output.cache, "cache")?;
+    let (id, file) = store_sample(path, &input, &sample, "gallery")?;
+    let Sample {
+        frame,
+        mut destination,
+        ..
+    } = sample;
+    let prefix = project_prefix(&workspace)?;
+    destination["prefix"] = json!(prefix);
+    destination["directory"] = json!(output.dataset);
+    let pair = fs_export::export_local(destination.clone(), &frame.png)
+        .map_err(|e| format!("已存入图库 {id}，训练集写入失败：{e}"))?;
+    destination["prefix"] = Value::Null;
+    destination["stem"] = json!(pair
+        .png_path
+        .file_stem()
+        .ok_or("缺少文件名")?
+        .to_string_lossy());
+    let zip = fs_export::single_archive(&output.cache, destination, &frame.png)
+        .map_err(|e| format!("已写入图库和训练集，打包失败：{e}"))?;
+    let archive = fs_export::project_zip(&output.exports, &prefix, &zip)
+        .map_err(|e| format!("已写入图库和训练集，ZIP 写入失败：{e}"))?;
+    Ok(
+        json!({"workspace":workspace,"data":path,"image":path.join(file),"dataset":pair,"archive":archive,"cache":output.cache,"pts":frame.pts,"rect":frame.rect}),
+    )
+}
+
+pub(crate) fn project_prefix(workspace: &Path) -> Result<String, String> {
+    let project = if workspace.ends_with(".framesift") {
+        workspace.parent().ok_or("缺少工作区")?
+    } else {
+        workspace
+    };
+    let prefix = project
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("FrameSift");
+    Ok(prefix
+        .chars()
+        .take(74)
+        .collect::<String>()
+        .trim_end_matches(['.', ' '])
+        .to_owned())
+}
+
+fn store_sample(
+    path: &Path,
+    input: &Crop,
+    sample: &Sample,
+    folder: &str,
+) -> Result<(String, String), String> {
+    let Sample {
+        frame,
+        name,
+        bbox,
+        now,
+        ..
+    } = sample;
+    let [_, _, w, h] = frame.rect;
     let mut doc = project(path)?;
     let rev = doc["revision"].as_str().ok_or("缺少项目版本")?.to_owned();
     let id = Uuid::new_v4().to_string();
@@ -195,7 +252,7 @@ fn capture(
         record["file"] = json!(key);
         sources.push(record);
     }
-    let file = format!("gallery/{id}.png");
+    let file = format!("{folder}/{id}.png");
     workspace::save(path, file.clone(), &frame.png, None)?;
     doc["gallery"].as_array_mut().ok_or("缺少图库")?.push(json!({
         "id":id,"file":file,"source":source,"time":input.time,"width":w,"height":h,
@@ -211,21 +268,7 @@ fn capture(
             .as_slice(),
         Some(rev),
     )?;
-    let project = if workspace.ends_with(".framesift") { workspace.parent().ok_or("缺少工作区")? } else { &workspace };
-    let prefix = project.file_name().and_then(|s| s.to_str()).unwrap_or("FrameSift");
-    destination["prefix"] = json!(prefix);
-    destination["directory"] = json!(output.dataset);
-    let pair = fs_export::export_local(destination.clone(), &frame.png)
-        .map_err(|e| format!("已存入图库 {id}，训练集写入失败：{e}"))?;
-    destination["prefix"] = Value::Null;
-    destination["stem"] = json!(pair.png_path.file_stem().ok_or("缺少文件名")?.to_string_lossy());
-    let zip = fs_export::single_archive(&output.cache, destination, &frame.png)
-        .map_err(|e| format!("已写入图库和训练集，打包失败：{e}"))?;
-    let archive = fs_export::project_zip(&output.exports, prefix, &zip)
-        .map_err(|e| format!("已写入图库和训练集，ZIP 写入失败：{e}"))?;
-    Ok(
-        json!({"workspace":workspace,"data":path,"image":path.join(file),"dataset":pair,"archive":archive,"cache":output.cache,"pts":frame.pts,"rect":frame.rect}),
-    )
+    Ok((id, file))
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -242,13 +285,214 @@ fn directories(request: DirectoryRequest) -> Result<Value, String> {
     Ok(json!({"workspace":request.workspace,"data":data,"paths":output}))
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Video {
+    video: PathBuf,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Strip {
+    video: PathBuf,
+    /// First frame in seconds from video start.
+    start: f64,
+    /// Preview sampling frequency, 0.01 to 30 images per second.
+    fps: f64,
+    /// Number of thumbnails, 1 to 12.
+    count: u32,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Shot {
+    workspace: PathBuf,
+    video: PathBuf,
+    time: f64,
+    /// Omit for a full frame. Coordinates are rotated source pixels.
+    crop: Option<Rect>,
+    label: Option<String>,
+    caption: Option<String>,
+}
+
+fn save_shot(shot: Shot) -> Result<Value, String> {
+    let data = paths::workspace_resolve(shot.workspace, false)?;
+    let rect = shot.crop.map(|r| [r.x, r.y, r.width, r.height]);
+    let frame = local_frame(&shot.video, shot.time, rect)?;
+    let [x, y, width, height] = frame.rect;
+    let input = Crop {
+        video: shot.video,
+        time: shot.time,
+        x,
+        y,
+        width,
+        height,
+        label: shot.label.unwrap_or_else(|| "手动裁剪".into()),
+        caption: shot.caption.unwrap_or_default(),
+    };
+    fs_export::check_label(&input.label)?;
+    let sample = describe_frame(&input, frame)?;
+    let (id, file) = store_sample(&data, &input, &sample, "captures")?;
+    Ok(
+        json!({"id":id,"image":data.join(file),"rect":sample.frame.rect,"pts":sample.frame.pts,"time":input.time}),
+    )
+}
+
+fn sample_strip(input: Strip) -> Result<Vec<(Value, Vec<u8>)>, String> {
+    if !(1..=12).contains(&input.count)
+        || !(0.01..=30.0).contains(&input.fps)
+        || !input.start.is_finite()
+        || input.start < 0.0
+    {
+        return Err("start 必须非负，fps 为 0.01 至 30，count 为 1 至 12".into());
+    }
+    let source = crate::ffmpeg::LocalVideo::open(&input.video)?;
+    (0..input.count).map(|i|{
+        let time=input.start+f64::from(i)/input.fps;
+        let frame=source.frame(time,None)?;
+        let meta=json!({"index":i,"time":time,"pts":frame.pts,"width":frame.width,"height":frame.height});
+        let png=review::thumbnail(&review::decode(&frame.png)?,480)?;
+        Ok((meta,png))
+    }).collect()
+}
+
+fn reply(result: Result<Value, String>) -> Result<CallToolResult, ErrorData> {
+    match result {
+        Ok(v) => Ok(CallToolResult::success(vec![ContentBlock::json(v)?])),
+        Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(e)])),
+    }
+}
+
+fn pictures(result: Result<Vec<(Value, Vec<u8>)>, String>) -> Result<CallToolResult, ErrorData> {
+    let rows = match result {
+        Ok(v) => v,
+        Err(e) => return reply(Err(e)),
+    };
+    let mut blocks = Vec::new();
+    for (meta, bytes) in rows {
+        blocks.push(ContentBlock::json(meta)?);
+        blocks.push(ContentBlock::image(STANDARD.encode(bytes), "image/png"));
+    }
+    Ok(CallToolResult::success(blocks))
+}
+
 #[derive(Clone)]
 struct FrameSift {
+    reviews: review::Sessions,
     tool_router: ToolRouter<Self>,
 }
 
 #[tool_router]
 impl FrameSift {
+    #[tool(
+        description = "Read duration, FPS, display dimensions, rotation, codec, audio presence and desktop playback strategy without saving frames."
+    )]
+    async fn video_info(
+        &self,
+        Parameters(input): Parameters<Video>,
+    ) -> Result<CallToolResult, ErrorData> {
+        reply(crate::ffmpeg::LocalVideo::open(&input.video).and_then(|v| v.info()))
+    }
+
+    #[tool(
+        description = "Save a full video frame or pixel crop into an existing project's captures and Gallery only. No training export. Reopen desktop workspace to see new entries."
+    )]
+    async fn capture_frame(
+        &self,
+        Parameters(input): Parameters<Shot>,
+    ) -> Result<CallToolResult, ErrorData> {
+        reply(save_shot(input))
+    }
+
+    #[tool(
+        description = "List saved Gallery entries with source times, labels and IDs. Pass selected IDs to review_open."
+    )]
+    async fn gallery_list(
+        &self,
+        Parameters(input): Parameters<review_inputs::GalleryQuery>,
+    ) -> Result<CallToolResult, ErrorData> {
+        reply(review_inputs::gallery_list(input))
+    }
+
+    #[tool(
+        description = "Open a new image review queue in a workspace. Replaces this connection's queue. Returns one session per group. Reopen the same inputs after restart to resume. Omit inputs for workspace Gallery."
+    )]
+    async fn review_open(
+        &self,
+        Parameters(input): Parameters<review_inputs::Open>,
+    ) -> Result<CallToolResult, ErrorData> {
+        reply(self.reviews.open(input))
+    }
+
+    #[tool(
+        description = "Read current counts, revision, next candidate and a page of images. Filter rejected for a second pass. Reserve is optional once 40 pass."
+    )]
+    async fn review_list(
+        &self,
+        Parameters(input): Parameters<review::List>,
+    ) -> Result<CallToolResult, ErrorData> {
+        reply(self.reviews.list(input))
+    }
+
+    #[tool(
+        description = "Save reviewed decisions or crops as one atomic batch. Use the latest revision and IDs from review_list. Never guesses approvals."
+    )]
+    async fn review_decide(
+        &self,
+        Parameters(input): Parameters<review::Decide>,
+    ) -> Result<CallToolResult, ErrorData> {
+        reply(self.reviews.decide(input))
+    }
+
+    #[tool(
+        description = "Undo the last review_decide batch in this session, up to 30 batches. Reopening or external changes clear undo history."
+    )]
+    async fn review_undo(
+        &self,
+        Parameters(input): Parameters<review::Undo>,
+    ) -> Result<CallToolResult, ErrorData> {
+        reply(self.reviews.undo(input))
+    }
+
+    #[tool(
+        description = "Only after explicit user confirmation, clear marks and crops for this open group. Requires current revision and exact source tag. Preserves originals and exports."
+    )]
+    async fn review_reset(
+        &self,
+        Parameters(input): Parameters<review::Reset>,
+    ) -> Result<CallToolResult, ErrorData> {
+        reply(self.reviews.reset(input))
+    }
+
+    #[tool(
+        description = "Export only accepted images and one tag file into a new request/tag folder below 40 approvals or arch/tag.zip from 40. Never overwrite."
+    )]
+    async fn review_export(
+        &self,
+        Parameters(input): Parameters<review::Export>,
+    ) -> Result<CallToolResult, ErrorData> {
+        reply(self.reviews.export(input))
+    }
+
+    #[tool(
+        description = "Preview a short timeline as alternating timestamps and muted PNG thumbnails. No files are saved."
+    )]
+    async fn preview_frames(
+        &self,
+        Parameters(input): Parameters<Strip>,
+    ) -> Result<CallToolResult, ErrorData> {
+        pictures(sample_strip(input))
+    }
+
+    #[tool(
+        description = "View an image or proposed crop before deciding. Returns original pixel dimensions, saved decision, crop, revision and scaled PNG."
+    )]
+    async fn review_preview(
+        &self,
+        Parameters(input): Parameters<review::Preview>,
+    ) -> Result<CallToolResult, ErrorData> {
+        pictures(self.reviews.preview(input).map(|row| vec![row]))
+    }
+
     #[tool(
         description = "Export one source-pixel crop directly to a new absolute zip_path without a project. Includes PNG, caption, metadata.jsonl and dataset_config.toml. Never overwrites. Returns archive, pts and rect."
     )]
@@ -341,6 +585,7 @@ pub fn serve() -> Result<(), Box<dyn std::error::Error>> {
         .build()?
         .block_on(async {
             let server = FrameSift {
+                reviews: review::Sessions::default(),
                 tool_router: FrameSift::tool_router(),
             }
             .serve(rmcp::transport::stdio())

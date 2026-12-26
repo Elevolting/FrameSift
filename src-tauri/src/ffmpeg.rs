@@ -1277,25 +1277,113 @@ pub(crate) struct LocalFrame {
     pub rect: [u32; 4],
 }
 
-pub(crate) fn local_frame(path: &Path, time: f64, rect: Option<[u32; 4]>) -> Result<LocalFrame, String> {
-    if !path.is_absolute() || !path.is_file() || !time.is_finite() || time < 0.0 {
-        return Err(format!("请选择存在的本地视频并指定非负秒数：{} @ {time}", path.display()));
+pub(crate) fn local_frame(
+    path: &Path,
+    time: f64,
+    rect: Option<[u32; 4]>,
+) -> Result<LocalFrame, String> {
+    LocalVideo::open(path)?.frame(time, rect)
+}
+
+pub(crate) fn decode_avif(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    if bytes.get(4..8) != Some(b"ftyp") || !matches!(bytes.get(8..12), Some(b"avif" | b"avis")) {
+        return Err("AVIF 文件头无效".into());
     }
     let engine = find_engine(None, None).map_err(|e| e.to_string())?;
-    let job = VideoJob { id: None, state: Mutex::new(JobState::default()) };
-    let metadata = probe_media(&job, &engine, path).map_err(|e| e.to_string())?;
-    let (width, height, duration, rotation) = (metadata.width, metadata.height, metadata.duration, metadata.rotation);
-    let [x, y, w, h] = rect.unwrap_or([0, 0, width, height]);
-    if w == 0 || h == 0 || u64::from(x) + u64::from(w) > u64::from(width)
-        || u64::from(y) + u64::from(h) > u64::from(height) {
-        return Err(format!("选框超出 {width} × {height} 的源帧"));
-    }
-    let source = CropSource { cache: None, path: path.to_owned(), ffmpeg_path: engine.ffmpeg_path,
-        metadata, strategy: Strategy::Direct, playback_start: 0.0 };
-    let frame = crop_source(&source, time, Crop { x, y, width: w, height: h }, None)
+    let mut temp = tempfile::Builder::new()
+        .suffix(".avif")
+        .tempfile()
         .map_err(|e| e.to_string())?;
-    Ok(LocalFrame { png: frame.png, pts: frame.provenance.pts, width, height, duration,
-        rotation, rect: [x, y, w, h] })
+    temp.write_all(bytes).map_err(|e| e.to_string())?;
+    let mut cmd = command(&engine.ffmpeg_path);
+    cmd.args(["-nostdin", "-v", "error", "-f", "mov"]);
+    input_args(&mut cmd, temp.path());
+    cmd.args([
+        "-frames:v",
+        "1",
+        "-f",
+        "image2pipe",
+        "-c:v",
+        "png",
+        "pipe:1",
+    ]);
+    checked_output(cmd, temp.path(), "AVIF 解码")
+        .map(|out| out.stdout)
+        .map_err(|e| e.to_string())
+}
+
+pub(crate) struct LocalVideo(CropSource);
+
+impl LocalVideo {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        if !path.is_absolute() || !path.is_file() {
+            return Err(format!("请选择存在的本地视频：{}", path.display()));
+        }
+        let engine = find_engine(None, None).map_err(|e| e.to_string())?;
+        let job = VideoJob {
+            id: None,
+            state: Mutex::new(JobState::default()),
+        };
+        let metadata = probe_media(&job, &engine, path).map_err(|e| e.to_string())?;
+        Ok(Self(CropSource {
+            cache: None,
+            path: path.to_owned(),
+            ffmpeg_path: engine.ffmpeg_path,
+            metadata,
+            strategy: Strategy::Direct,
+            playback_start: 0.0,
+        }))
+    }
+
+    pub fn info(&self) -> Result<serde_json::Value, String> {
+        let mut value = serde_json::to_value(&self.0.metadata).map_err(|e| e.to_string())?;
+        value["strategy"] = serde_json::json!(strategy(&self.0.metadata, &self.0.path));
+        value["audioCodec"] = serde_json::json!(self.0.metadata.audio_codec);
+        Ok(value)
+    }
+
+    pub fn frame(&self, time: f64, rect: Option<[u32; 4]>) -> Result<LocalFrame, String> {
+        let metadata = &self.0.metadata;
+        let (width, height, duration, rotation) = (
+            metadata.width,
+            metadata.height,
+            metadata.duration,
+            metadata.rotation,
+        );
+        if !time.is_finite() || time < 0.0 || time >= duration {
+            return Err(format!("时间 {time} 必须位于 [0, {duration}) 秒"));
+        }
+        let [x, y, w, h] = rect.unwrap_or([0, 0, width, height]);
+        if w == 0
+            || h == 0
+            || u64::from(x) + u64::from(w) > u64::from(width)
+            || u64::from(y) + u64::from(h) > u64::from(height)
+        {
+            return Err(format!("选框超出 {width} × {height} 的源帧"));
+        }
+        let frame = crop_source(
+            &self.0,
+            time,
+            Crop {
+                x,
+                y,
+                width: w,
+                height: h,
+            },
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(LocalFrame {
+            png: frame.png,
+            pts: frame.provenance.pts,
+            width,
+            height,
+            duration,
+            rotation,
+            rect: [x, y, w, h],
+        })
+    }
 }
 
 struct CropSource {

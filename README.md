@@ -53,6 +53,27 @@
 
 ---
 
+## 1.3.0 · Shared image review over MCP
+
+Run `FrameSift.exe --mcp` over stdio. Reconnect after updating to see all 16 tools. The 11 new tools work alongside the existing export and workspace tools.
+
+| Task | Tool and arguments |
+| --- | --- |
+| Inspect a video | `video_info` reads duration, FPS, rotated dimensions, codec, audio and the desktop playback strategy for a local `video`. |
+| Sample the timeline | `preview_frames` takes `video`, `start` in seconds, `fps` (0.01–30) and `count` (1–12). Each timestamp is followed by a PNG thumbnail. |
+| Save a shot | `capture_frame` writes to captures and Gallery in an existing `workspace`. Supply `video` and `time`, optionally `crop`, `label` and `caption`. |
+| Find images | `gallery_list` filters by exact `source` filename and `label`, with `offset` and `limit` for paging. |
+| Open a queue | `review_open` takes `workspace` and optionally `gallery_ids`. For external images, pass `inputs` containing one directory or a list of images and ZIPs instead of gallery IDs. Use absolute paths. Opening a queue replaces the connection's previous sessions. |
+| Inspect and filter | `review_list` takes a group `session` and returns IDs, counts, revision and the next candidate. Filter by `status` (pending, accepted or rejected) and page with `offset` and `limit`. |
+| Check a crop | `review_preview` returns source dimensions and a thumbnail for an `id`. Optional `crop` uses original pixels and top-left x, y, width and height. Keep animated images whole. |
+| Decide | `review_decide` validates all 1–100 entries in `edits` before saving. Each includes `id`, `decision` (accepted, rejected or pending) and an optional `crop`. Omit the crop to preserve it or set `clear_crop` to true. |
+| Correct decisions | `review_undo` reverses the last batch, up to 30 batches per session. After explicit confirmation, `review_reset` clears the open group's decisions and crops when `confirm_tag` matches its source tag. |
+| Export | `review_export` takes an existing output `directory` and optional `tag`. Below 40 approvals it creates `request/tag/`. At 40 or more it creates `arch/tag.zip`. Existing results are preserved. |
+
+Start with an existing workspace, or initialize a selected folder through `workspace_paths` with an empty `update` object. Use the group's `session` and latest `revision` for decisions, undo, reset and export. Reopen the same inputs after restarting. If another client changes the group, read its latest state before editing. In the desktop app, open the same workspace and source, then click **同步进度** to refresh decisions and clear local undo history. Reopen the workspace to load new Gallery files.
+
+To migrate 1.2.0 decisions, first open the original workspace and group in the updated desktop app. Shared progress lives under `image-review/` in the project data folder. Standalone web and project-free reviews remain local to the browser. Playback and audio controls stay in the UI.
+
 ## 1.2.0 · Live capture and image review
 
 - **Scrub and capture.** Hover over the timeline for a muted preview without moving the playhead. Drag the timeline for live previews, then release to resume the previous playback state. Set the scrub refresh limit from 1 to 30 FPS independently of playback speed. Each video starts muted. Remuxed and transcoded previews use the first audio track, encoded as AAC.
