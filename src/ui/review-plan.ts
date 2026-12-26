@@ -11,8 +11,8 @@ import { button, createDialog, element, query, run } from './common';
 import type { App } from './common';
 
 export interface PickedImages { ids: string[]; files: Entry[] }
-export interface Plan { picked?: PickedImages; sharedWorkspace?: string; id: string; name: string; directories: string[]; sources?: Category[] }
-export interface Entry { directory: string; key: string; id: string; caption: boolean }
+export interface Plan { archived?: boolean; excluded?:string[]; updated?:number; picked?: PickedImages; sharedWorkspace?: string; id: string; name: string; directories: string[]; sources?: Category[] }
+export interface Entry { asset?:string; version?:string; review?:string|null; directory: string; key: string; id: string; caption: boolean }
 export interface Session { plan: Plan; group: Group; entries: Map<string, Entry> }
 
 function validPaths(paths: string[]): boolean {
@@ -24,8 +24,13 @@ function validEntry(entry: Entry): boolean {
     && typeof entry.caption === 'boolean' && /^[a-f0-9]{64}$/.test(entry.id);
 }
 
-function recent(key: string): Plan[] {
-  const plans: Plan[] = JSON.parse(localStorage.getItem(key) ?? '[]');
+const cached=new WeakMap<App,string>();
+export async function loadPlanList(app:App):Promise<void>{
+  const data=await app.storage.readPlanList();
+  cached.set(app,data??localStorage.getItem(recentKey(app))??'[]');
+}
+function recent(app:App): Plan[] {
+  const plans: Plan[] = JSON.parse(cached.get(app) ?? '[]');
   if (!Array.isArray(plans) || plans.some(p => !p || typeof p.id !== 'string' || typeof p.name !== 'string'
     || !validPaths(p.directories) || (p.sources !== undefined && (!Array.isArray(p.sources) ||
       p.sources.some(s => !s || typeof s.id !== 'string' || typeof s.name !== 'string')))
@@ -39,7 +44,7 @@ function recent(key: string): Plan[] {
 function diskImage(entry: Entry, id: string, tag: string): Picture {
   const { directory, key, caption } = entry;
   const read = async (text: boolean) => new Blob([await native<ArrayBuffer>('library_read', { directory, key, caption: text, expected: entry.id })]);
-  return { galleryKey: entry.id, path: directory.replaceAll('\\', '/') + '/' + key, id, tier: '导入', tag, animated: false,
+  return { galleryKey: entry.asset || entry.id, path: directory.replaceAll('\\', '/') + '/' + key, id, tier: '导入', tag, animated: false,
     read: () => read(false), ...(caption ? { readCaption: () => read(true) } : {}) };
 }
 
@@ -61,29 +66,61 @@ export async function readShared(workspace: string, id: string): Promise<Session
 }
 
 export function latestPlan(app: App): Plan | undefined {
-  return recent(recentKey(app))[0];
+  return plansFor(app).find(p=>!p.archived);
 }
 
 function recentKey(app: App): string {
   return 'framesift.plans.' + (app.project?.id ?? 'local');
 }
 
+export function plansFor(app:App):Plan[]{return recent(app);}
+export function savePlans(app:App,plans:Plan[]):void{
+  const data=JSON.stringify(plans);
+  cached.set(app,data);
+  void app.storage.writePlanList(data).catch((e:Error)=>app.notice('保存计划清单失败 · '+e.message,'error'));
+}
+
+export function relocatePlans(app:App,before:string,after:string):void {
+  const path=(value:string)=>{
+    const v=value.replaceAll('/','\\');
+    const low=v.toLowerCase();
+    const src=before.toLowerCase();
+    return low===src || low.startsWith(src+'\\') ? after+v.slice(before.length) : value;
+  };
+  const next=plansFor(app).map(p=>{
+    if(p.sharedWorkspace) return p;
+    const directories=p.directories.map(path);
+    if(!p.picked) return {...p,directories};
+    const files=p.picked.files.map(f=>{
+      const full=joinFile(f.directory,f.key);
+      const to=path(full);
+      if(to===full) return f;
+      const at=to.lastIndexOf('\\');
+      return {...f,directory:to.slice(0,at+1),key:to.slice(at+1)};
+    });
+    return {...p,directories,picked:{...p.picked,files}};
+  });
+  savePlans(app,next);
+}
+
 export function rememberPlan(app: App, plan: Plan): void {
-  const key = recentKey(app);
-  localStorage.setItem(key, JSON.stringify([plan, ...recent(key).filter(p => p.id !== plan.id)]));
+  savePlans(app,[{...plan,updated:Date.now()}, ...recent(app).filter(p => p.id !== plan.id)]);
 }
 
 export async function prepare(plan: Plan, app: App): Promise<Session> {
   if (plan.sharedWorkspace) return readShared(plan.sharedWorkspace, plan.id);
   const entries = plan.directories.length ? await native<Entry[]>('plan_list', { directories: plan.directories }) : [];
   if (!Array.isArray(entries) || !entries.every(validEntry)) throw new Error('终审计划文件列表无效');
-  const existing = new Set(entries.map(entry => entry.id));
-  for (const entry of plan.picked?.files ?? []) {
-    if (existing.has(entry.id)) continue;
-    existing.add(entry.id);
-    entries.push(entry);
+  const explicit = plan.picked?.files.length ? await native<Entry[]>('refresh_entries',{files:plan.picked.files}) : [];
+  if(!Array.isArray(explicit)||!explicit.every(validEntry)) throw new Error('所选图片清单无效');
+  const unique=new Map<string,Entry>();
+  for (const file of [...entries,...explicit]) {
+    const review=file.version || file.id;
+    unique.set(file.asset || file.id,{...file,review});
   }
-  const images = entries.map(entry => diskImage(entry, entry.id, plan.name));
+  const omitted=new Set(plan.excluded);
+  const fresh=[...unique.values()].filter(e=>!omitted.has(e.review!));
+  const images = fresh.map(entry => ({...diskImage(entry, entry.review!, plan.name),legacy:entry.id}));
   const categories = new Map(gallerySources(app.state.gallery).map(s => [s.id, s]));
   const wanted = new Set(plan.picked?.ids ?? []);
   const selected = new Map(app.state.gallery.filter(item => wanted.has(item.id)).map(item => [item.id, item]));
@@ -98,17 +135,17 @@ export async function prepare(plan: Plan, app: App): Promise<Session> {
     const caption = normalizeCaption(item.trigger, item.caption);
     const signature = JSON.stringify([item.id, item.createdAt, caption, await digest(await item.png.arrayBuffer())]);
     const id = await digest(new TextEncoder().encode(signature).buffer);
+    if(omitted.has(id)) continue;
     local.push({ galleryKey: item.id, id, path: frameStem(item) + '.png', tag: plan.name, tier: '导入', animated: false,
       read: async () => item.png, ...(caption ? { caption: new Blob([caption], { type: 'text/plain' }) } : {}) });
   }
   if (!local.length && !images.length) throw new Error('所选来源没有可审核的图片');
   const scope = 'plan:' + plan.id;
   const key = await digest(new TextEncoder().encode(scope).buffer);
-  return { plan, entries: new Map(entries.map(e => [e.id, e])), group: { key, scope, tag: plan.name, name: plan.name, images: [...local, ...images] } };
+  return { plan, entries: new Map(fresh.map(e => [e.review!, e])), group: { key, scope, tag: plan.name, name: plan.name, images: [...local, ...images] } };
 }
 
 export function planManager(app: App, begin: (session: Session) => Promise<void>) {
-  const key = recentKey(app);
   const dialog = createDialog('plan', '终审工作计划');
   dialog.insertAdjacentHTML('beforeend', `
     <div class="panel-body stack">
@@ -333,7 +370,7 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   start.onclick = () => run(app, async () => {
     if ((!select.value || edit.checked) && input.value.trim()) include([input.value]);
     const existing = saved.find(p => p.id === select.value);
-    const plan = existing && !edit.checked ? existing : { id: existing?.id ?? crypto.randomUUID(), name: name.value.trim(), directories: paths, sources, ...(picked ? { picked } : {}) };
+    const plan = existing && !edit.checked ? existing : { ...(existing?.excluded ? {excluded:existing.excluded}:{}), id: existing?.id ?? crypto.randomUUID(), name: name.value.trim(), directories: paths, sources, ...(picked ? { picked } : {}) };
     working = true;
     render();
     info.textContent = '正在读取图片清单…';
@@ -354,7 +391,7 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
     carried = picks;
     videoChoices();
     libraryChoices();
-    saved = recent(key);
+    saved = recent(app).filter(p=>!p.archived);
     select.replaceChildren(new Option('新建计划', ''), ...saved.map(p => new Option(p.sharedWorkspace ? p.name + ' · MCP 共享' : p.picked ? p.name + ' · 已选图片' : p.name + ' · ' + (p.sources?.length ?? 0) + ' 类 / ' + p.directories.length + ' 个目录', p.id)));
     select.value = editing;
     choose();

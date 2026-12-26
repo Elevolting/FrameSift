@@ -1,6 +1,7 @@
 import type { Asset } from './gallery-meta';
 import type { Desk } from './gallery-desk';
 import { undoGallery } from './gallery-actions';
+import { galleryWindow } from './gallery-window';
 import { galleryMarquee } from './gallery-marquee';
 import { button, createDialog, element, run } from './common';
 import type { App } from './common';
@@ -55,7 +56,11 @@ export function gallerySelection<T extends Asset>(desk: Desk, app: App, prefix: 
     refresh();
   }
 
-  const marquee = galleryMarquee(grid, bar, () => busy, () => selected, next => {
+  const viewport=galleryWindow(grid,(card,i)=>{
+    boxes.delete(i);
+    card.querySelector('img')?.dispatchEvent(new Event('detach'));
+  });
+  const marquee = galleryMarquee(viewport.bounds,grid, bar, () => busy, () => selected, next => {
     selected = next;
     anchor = -1;
     refresh();
@@ -69,7 +74,7 @@ export function gallerySelection<T extends Asset>(desk: Desk, app: App, prefix: 
     hint.textContent = '';
     count.textContent = `当前已选 ${selected.size} / ${scope.length} 张`;
     all.textContent = `全选当前筛选（${scope.length}）`;
-    loaded.hidden = boxes.size === scope.length;
+    loaded.hidden = !!viewport.bounds() || boxes.size === scope.length;
     loaded.disabled = busy || !boxes.size;
     all.disabled = busy || selected.size === scope.length;
     clear.disabled = drop.disabled = busy || !selected.size;
@@ -81,6 +86,7 @@ export function gallerySelection<T extends Asset>(desk: Desk, app: App, prefix: 
   }
 
   function reset(items: readonly T[]): void {
+    viewport.reset();
     marquee.reset();
     scope = items;
     selected = new Set<number>();
@@ -104,7 +110,7 @@ export function gallerySelection<T extends Asset>(desk: Desk, app: App, prefix: 
     boxes.set(index, check);
     check.checked = selected.has(index);
     check.disabled = busy;
-    loaded.hidden = boxes.size === scope.length;
+    loaded.hidden = !!viewport.bounds() || boxes.size === scope.length;
     loaded.disabled = busy;
     check.onclick = event => setRange(index, event.shiftKey, check.checked);
   }
@@ -147,5 +153,5 @@ export function gallerySelection<T extends Asset>(desk: Desk, app: App, prefix: 
     anchor = index;
     refresh();
   }
-  return { attach, reset, focus, selected:(i:number)=>selected.has(i), busy: () => busy, picked: () => scope.filter((_, i) => selected.has(i)), targets: () => scope.filter((_, i) => !selected.size || selected.has(i)) };
+  return { windowed:viewport.open, attach, reset, focus, selected:(i:number)=>selected.has(i), busy: () => busy, picked: () => scope.filter((_, i) => selected.has(i)), targets: () => scope.filter((_, i) => !selected.size || selected.has(i)) };
 }

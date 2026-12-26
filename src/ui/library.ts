@@ -1,4 +1,6 @@
-import { actions, previewKeys } from './gallery-actions';
+import { inspectImage } from './inspection';
+import { captionEditor, ref } from './dataset';
+import { actions, previewKeys, recycled } from './gallery-actions';
 import { folderManager } from './folder-manager';
 import type { Desk } from './gallery-desk';
 import { assetKey, assetName } from './gallery-meta';
@@ -34,7 +36,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     <div class="library-body">
       <label class="field"><input type="search" id="library-find" placeholder="搜索来源或文件夹" aria-label="搜索来源或文件夹"></label>
       <div class="row wrap" id="folder-tools" hidden>
-        <button class="btn plum" id="folders-plan">建计划</button><button class="btn" id="folders-clear">取消选择</button>
+        <button class="btn" id="folders-hidden" hidden></button><button class="btn plum" id="folders-plan">建计划</button><button class="btn" id="folders-clear">取消选择</button>
         <button class="btn" id="folders-rename">重命名</button><button class="btn" id="folders-unlink" title="移除顶层入口，保留磁盘文件">取消关联</button>
         <button class="btn batch-remove" id="folders-recycle">回收文件夹</button>
       </div>
@@ -238,6 +240,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
         manager?.attach(node as HTMLButtonElement,joinFile(path,name));
       });
     });
+    manager?.update();
     if (!paths.length) list.append(element('p', 'muted', desktop ? '关联原目录，添加时不复制图片。' : '仅在本次打开期间可用。'));
     const sources = gallerySources(app.state.gallery);
     const heading = element('div', 'row spaced', '');
@@ -298,6 +301,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     const token = generation;
     action.onclick = () => run(app, async () => {
       if (!await confirmAction('将这张图片移入 Windows 回收站？配对 TXT 会保留。\n' + joinFile(directory, file.path))) return;
+      const index=modal.open?files.indexOf(file):-1;
       if (modal.open) modal.close();
       await native<void>('gallery_recycle', { directory, key: file.path, hash: await expected() });
       desk.remove([assetKey(file)]);
@@ -305,8 +309,9 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
         selected = { ...selected, files: selected.files.filter(entry => entry.path !== file.path) };
         renderList();
         renderFiles(Math.max(PAGE_SIZE, shown));
+        if(index>=0 && files.length)previewFile(Math.min(index,files.length-1),generation);
       }
-      app.notice('已移入回收站 · ' + file.path, 'ok');
+      recycled(app,'已移入回收站 · '+file.path);
     });
     return action;
   }
@@ -330,7 +335,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
         if (token === generation) { selected = updated; renderList(); renderFiles(Math.max(PAGE_SIZE, shown)); }
       }
     }
-    app.notice(`已移入回收站 · ${chosen.length} 张图片，配对 TXT 已保留`, 'ok');
+    recycled(app,`已回收 ${chosen.length} 张，TXT 已保留`);
   }
 
   let loadingPage: Promise<void> | null = null;
@@ -345,24 +350,31 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     const page = files.slice(shown, shown + limit);
     for (const file of page) {
       const i = shown;
-      const card = element('article', 'gallery-card', '');
-      const media = button('library-image-' + i, '', 'gallery-image-button');
-      const meta = element('div', 'gallery-meta row spaced', '');
-      const name = element('span', 'truncate muted', assetName(file));
-      name.title = file.path;
-      meta.append(name, reveal(file, 'library-reveal-' + i));
-      card.append(media, meta);
+      let card:HTMLElement;
       try {
-        const img = await thumbs.external(file);
-        if (token !== generation) return;
-        if (desktop) meta.append(recycle(file, 'library-delete-' + i, async () => digestFromBlob((await file.load()).blob)));
-        img.onerror = () => { media.textContent = '无法解码 · ' + file.path; };
-        media.append(img);
-        media.onclick = () => run(app, async () => {
+        const img=await thumbs.external(file);
+        if(token!==generation)return;
+        card=makeCard(file,i,img);
+      } catch(error) {
+        if(token!==generation)return;
+        card=makeCard(file,i,null);
+        query(card,'.gallery-image-button').textContent=String(error);
+      }
+      grid.append(card);
+      shown++;
+    }
+    pagination.ready(shown, files.length);
+  }
+
+  function previewFile(i:number,token:number):void {
+    const file=files[i];
+    if(!file)return;
+    run(app,async()=>{
           const request = ++previewRequest;
           const original = await file.load();
           if (token !== generation || request !== previewRequest) return;
-          clearURLs(previewURLs);
+          const pinned=modal.querySelector<HTMLImageElement>('.inspection-fixed')?.src;
+          for(const url of previewURLs.splice(0)) if(url===pinned)previewURLs.push(url);else URL.revokeObjectURL(url);
           previewIndex = i;
           const actions = element('div', 'row wrap', '');
           const one = button('library-one-crop', 'AI 裁剪', 'btn');
@@ -370,29 +382,39 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
           actions.append(one, reveal(file, 'library-one-reveal'));
           if (desktop) actions.append(recycle(file, 'library-one-delete', () => digestFromBlob(original.blob)));
           const path = desktop ? joinFile(current, file.path) : current + '/' + file.path;
-          body.replaceChildren(blobImage(original.blob, file.path, 'preview-large', previewURLs), element('p', 'muted', path), actions);
-          previewKeys(modal,step=>{
-            const next=previewIndex+step;
-            if(next>=shown) run(app,async()=>{ pagination.pause(); await append(PAGE_SIZE); if(token===generation) field('image-'+next).click(); });
-            else field('image-'+next).click();
-          },i,files.length);
-          if(!modal.open) modal.showModal();
-        });
-      } catch (error) {
-        if (token !== generation) return;
-        media.textContent = String(error);
+          if(desktop){
+            const edit=button('library-one-caption','编辑 TXT','btn');
+            edit.onclick=()=>run(app,()=>captionEditor(app,ref(file),async()=>{modal.close();await reload();}));
+            actions.append(edit);
+          }
+          body.replaceChildren(inspectImage(modal,blobImage(original.blob, file.path, 'preview-large', previewURLs),original.blob.size), element('p', 'muted', path), actions);
+          previewKeys(modal,step=>previewFile(previewIndex+step,token),i,files.length);
+          if(!modal.open)modal.showModal();
+    });
+  }
+  function makeCard(file:LibraryFile,i:number,img:HTMLImageElement|null):HTMLElement {
+    const token=generation;
+      const card = element('article', 'gallery-card', '');
+      const media = button('library-image-' + i, '', 'gallery-image-button');
+      const meta = element('div', 'gallery-meta row spaced', '');
+      const name = element('span', 'truncate muted', assetName(file));
+      name.title = file.path;
+      meta.append(name, reveal(file, 'library-reveal-' + i));
+      card.append(media, meta);
+      if(img){
+        if (desktop) meta.append(recycle(file, 'library-delete-' + i, async () => digestFromBlob((await file.load()).blob)));
+        img.onerror = () => { media.textContent = '无法解码 · ' + file.path; };
+        media.append(img);
+        media.onclick = () => previewFile(i,token);
       }
       selection?.attach(card, i, file.path);
-      if(selection) desk.card(card,file,()=>selection.selected(i),()=>selection.focus(i),()=>[
+      if(selection) desk.card(card,file,selection.picked,()=>selection.selected(i),()=>selection.focus(i),()=>[
         {id:'preview',label:'预览',click:()=>media.click()},
         {id:'locate',label:'定位文件',click:()=>field('reveal-'+i).click()},
         {id:'crop',label:'AI 裁剪',click:()=>ai.click()},
         {id:'recycle',label:'回收当前列表所选 · '+selection.picked().length,click:()=>field('remove-selected').click()},
       ]);
-      grid.append(card);
-      shown++;
-    }
-    pagination.ready(shown, files.length);
+      return card;
   }
 
   function renderFiles(limit: number, position?: number): void {
@@ -411,6 +433,12 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     proof.disabled = ai.disabled = !files.length;
     if (!files.length) planButton.disabled=true;
     if (!files.length) grid.append(element('p', 'empty-state', keyword || desk.view.filtered() ? '没有符合筛选条件的图片' : '此文件夹没有图片'));
+    if(selection && files.length>360){
+      grid.style.removeProperty('min-height');
+      selection.windowed(files.length,i=>makeCard(files[i]!,i,thumbs.tile(files[i]!)));
+      if(position!==undefined) requestAnimationFrame(()=>{if(token===generation)window.scrollTo(0,position);});
+      return;
+    }
     run(app, async () => {
       try { await append(limit); }
       finally {
@@ -451,6 +479,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
       const result = desktop ? await desktopLibrary(path) : browser.get(path);
       if (token !== generation) return;
       if (!result) throw new Error('请重新选择文件夹');
+      desk.reconcile(result.files,path);
       selected = result;
       if (desktop && child && !selected.folders.includes(child)) {
         app.notice('子目录已不存在，已返回关联目录。', 'info');
@@ -484,7 +513,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     browser.set(result.directory, result);
     run(app, () => add(result.directory));
   };
-  modal.onclose = () => { previewRequest++; clearURLs(previewURLs); body.replaceChildren(); };
+  modal.onclose = () => { if(modal.open)return;previewRequest++; clearURLs(previewURLs); body.replaceChildren(); };
   find.oninput = renderList;
   filter.oninput = () => { if (selected) renderFiles(PAGE_SIZE); };
   proof.onclick = () => run(app, () => review(selection?.targets() ?? files));
@@ -495,7 +524,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     if (!chosen.length) return plan([currentPath()], []);
     const files = chosen.map(file => {
       if (!file.stamp || file.paired === undefined) throw new Error('图片信息缺失，请刷新目录。');
-      return { directory: current, key: file.path, id: file.stamp, caption: file.paired };
+      return { directory: current, key: file.path, id: file.stamp, caption: file.paired,asset:file.asset!,version:file.version! };
     });
     pickedPlan({ ids: [], files });
   });

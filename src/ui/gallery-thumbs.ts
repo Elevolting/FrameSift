@@ -1,3 +1,4 @@
+import { native } from '../core/runtime';
 import type { LibraryFile } from '../core/library';
 import { imageBlob, resizeImage } from '../core/video';
 import { assetKey } from './gallery-meta';
@@ -12,16 +13,24 @@ export function galleryThumbs() {
   let running = 0;
 
   async function thumbnail(file:LibraryFile):Promise<Thumb>{
-    const key=assetKey(file);
+    const key=file.version ?? assetKey(file);
     const cached=file.stamp && cache.get(key);
     if (cached) {
       cache.delete(key);
       cache.set(key,cached);
       return cached;
     }
-    const item=await file.load();
-    const canvas=await resizeImage(item.blob,520);
-    const result={width:canvas.width,height:canvas.height,blob:await imageBlob(canvas,'image/png')};
+    let result:Thumb;
+    if(file.stamp && file.directory){
+      const buffer=await native<ArrayBuffer>('thumbnail',{path:{directory:file.directory,key:file.path,id:file.stamp}});
+      const blob=new Blob([buffer],{type:'image/png'});
+      const header=new DataView(buffer);
+      result={width:header.getUint32(16),height:header.getUint32(20),blob};
+    }else{
+      const item=await file.load();
+      const canvas=await resizeImage(item.blob,520);
+      result={width:canvas.width,height:canvas.height,blob:await imageBlob(canvas,'image/png')};
+    }
     if(file.stamp){
       cache.set(key,result);
       if(cache.size>96) cache.delete(cache.keys().next().value!);
@@ -54,6 +63,7 @@ export function galleryThumbs() {
   const observer=new IntersectionObserver(entries=>{
     for(const entry of entries){
       const img=entry.target as HTMLImageElement;
+      if(!readers.has(img)) continue;
       if(!entry.isIntersecting) release(img);
       else if(!visible.has(img)){
         visible.set(img,'');
@@ -64,6 +74,7 @@ export function galleryThumbs() {
   },{rootMargin:'680px 0px'});
   function attach(img:HTMLImageElement,read:()=>Promise<Thumb>):void{
     img.style.aspectRatio=img.width + ' / ' + img.height;
+    img.addEventListener('detach',()=>{observer.unobserve(img);release(img);readers.delete(img);});
     readers.set(img,read);
     observer.observe(img);
   }
@@ -83,5 +94,13 @@ export function galleryThumbs() {
     for(const img of visible.keys()) release(img);
     jobs.clear();
   }
-  return { external, attach, reset };
+  function tile(file:LibraryFile):HTMLImageElement{
+    const img=element('img','','');
+    img.width=img.height=300;
+    img.alt=file.path;
+    img.decoding='async';
+    attach(img,()=>thumbnail(file));
+    return img;
+  }
+  return { external, tile, attach, reset };
 }

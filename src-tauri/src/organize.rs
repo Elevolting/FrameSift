@@ -18,7 +18,7 @@ use tauri::ipc::{InvokeBody, Request};
 use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
-fn check_path(path: &Path) -> Result<(), String> {
+pub(crate) fn check_path(path: &Path) -> Result<(), String> {
     for dir in path.ancestors() {
         if dir
             .file_name()
@@ -84,15 +84,14 @@ fn fingerprint(path: &Path) -> Result<Vec<u8>, String> {
     Ok(h.finalize().to_vec())
 }
 
-fn write_new(mut input: impl Read, path: &Path) -> Result<(), String> {
+fn stage_new(mut input: impl Read, path: &Path) -> Result<NamedTempFile, String> {
     let mut temp =
         NamedTempFile::new_in(path.parent().ok_or("目标路径无效")?).map_err(|e| e.to_string())?;
     std::io::copy(&mut input, &mut temp)
         .map_err(|e| format!("复制 {} 失败：{e}", path.display()))?;
     temp.flush().map_err(|e| e.to_string())?;
-    temp.persist_noclobber(path)
-        .map_err(|e| format!("写入 {} 失败：{e}", path.display()))?;
-    Ok(())
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    Ok(temp)
 }
 
 #[cfg(windows)]
@@ -135,13 +134,27 @@ fn move_pair(src: &Path, dst: &Path, paired: bool) -> Result<(), String> {
 }
 
 fn copy_pair(input: impl Read, txt: Option<impl Read>, dst: &Path) -> Result<(), String> {
-    write_new(input, dst)?;
-    if let Some(text) = txt {
-        if let Err(e) = write_new(text, &dst.with_extension("txt")) {
-            return Err(format!(
-                "{e}。图片已复制，原件保留，请核对 {}",
-                dst.display()
-            ));
+    let caption_path = dst.with_extension("txt");
+    let png = stage_new(input, dst)?;
+    let text = txt
+        .map(|reader| stage_new(reader, &caption_path))
+        .transpose()?;
+    let file = png
+        .persist_noclobber(dst)
+        .map_err(|e| format!("未复制 {}：{e}", dst.display()))?;
+    if let Some(text) = text {
+        if let Err(e) = text.persist_noclobber(&caption_path) {
+            let original = same_file::Handle::from_file(file).map_err(|err| err.to_string())?;
+            let current = same_file::Handle::from_path(dst).map_err(|err| err.to_string())?;
+            if original != current {
+                return Err(format!(
+                    "配对写入失败，目标已改变，请核对 {}：{e}",
+                    dst.display()
+                ));
+            }
+            fs::remove_file(dst)
+                .map_err(|err| format!("写入 TXT 失败：{e}。撤回 {} 失败：{err}", dst.display()))?;
+            return Err(format!("配对写入失败，已撤回图片：{e}"));
         }
     }
     Ok(())
@@ -203,10 +216,21 @@ pub struct History(Mutex<HashMap<String, Change>>);
 pub struct Receipt {
     token: String,
     id: String,
+    entry: plan::Entry,
 }
 impl History {
     fn record(&self, origin: Option<PathBuf>, path: PathBuf) -> Result<Receipt, String> {
-        let (stamp, paired) = plan::identity_at(&path, &path)?;
+        let plain = plain_path(&path)?;
+        let entry = plan::describe(
+            &path,
+            plain.parent().ok_or("目标路径无效")?.into(),
+            plain
+                .file_name()
+                .and_then(|v| v.to_str())
+                .ok_or("文件名无效")?
+                .into(),
+        )?;
+        let (stamp, paired) = (entry.id.clone(), entry.caption);
         let change = Change {
             origin,
             content: fingerprint(&path)?,
@@ -223,7 +247,11 @@ impl History {
             .lock()
             .map_err(|_| "无法保存撤销记录")?
             .insert(token.clone(), change);
-        Ok(Receipt { token, id: stamp })
+        Ok(Receipt {
+            token,
+            id: stamp,
+            entry,
+        })
     }
 
     fn undo(&self, token: &str) -> Result<(), String> {
@@ -285,6 +313,7 @@ fn transfer(
 ) -> Result<Receipt, String> {
     let src = source(&item)?;
     let dst = image_target(&item.destination, &name)?;
+    plain_path(&item.destination.canonicalize().map_err(|e| e.to_string())?)?;
     if src.extension() != dst.extension() {
         return Err("不能改变图片格式".into());
     }
@@ -301,20 +330,7 @@ fn transfer(
                 .try_exists()
                 .map_err(|e| e.to_string())?;
             if paired {
-                for entry in
-                    fs::read_dir(src.parent().ok_or("来源无效")?).map_err(|e| e.to_string())?
-                {
-                    let other = entry.map_err(|e| e.to_string())?.path();
-                    if other != src
-                        && other
-                            .file_stem()
-                            .zip(src.file_stem())
-                            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
-                        && image(&other.to_string_lossy())
-                    {
-                        return Err(format!("多张图片共用同一 TXT，请先拆分：{}", src.display()));
-                    }
-                }
+                crate::dataset::exclusive_caption(&src)?;
             }
             move_pair(&src, &dst, paired)?;
             Some(src)
@@ -360,6 +376,18 @@ pub fn transfer_png(
     let dst = image_target(&header.directory, &header.name)?;
     copy_pair(png, header.caption.as_deref().map(str::as_bytes), &dst)?;
     state.record(None, dst)
+}
+
+#[tauri::command]
+pub fn forget_transfers(
+    state: tauri::State<'_, History>,
+    tokens: Vec<String>,
+) -> Result<(), String> {
+    let mut records = state.0.lock().map_err(|e| e.to_string())?;
+    for token in tokens {
+        records.remove(&token);
+    }
+    Ok(())
 }
 
 #[tauri::command]

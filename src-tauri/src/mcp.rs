@@ -392,6 +392,76 @@ struct FrameSift {
 
 #[tool_router]
 impl FrameSift {
+    #[tool(description = "Append image directories to a shared plan at revision. Reopen the plan afterwards.")]
+    async fn plan_append(&self, Parameters(input): Parameters<shared_plan::EditPlan>) -> Result<CallToolResult, ErrorData> {
+        reply(shared_plan::modify(input,shared_plan::Edit::Append))
+    }
+
+    #[tool(description = "Remove selected ids from the shared plan at revision. No disk deletion. Reopen afterwards.")]
+    async fn plan_remove_items(&self, Parameters(input): Parameters<shared_plan::EditPlan>) -> Result<CallToolResult, ErrorData> {
+        reply(shared_plan::modify(input,shared_plan::Edit::Remove))
+    }
+
+    #[tool(description = "Set archived true or false using the current revision. Original files are preserved.")]
+    async fn plan_archive(&self, Parameters(input): Parameters<shared_plan::EditPlan>) -> Result<CallToolResult, ErrorData> {
+        reply(shared_plan::modify(input,shared_plan::Edit::Archive))
+    }
+
+    #[tool(description = "Relink matching unchanged images under directories by file identity and version. Reopen afterwards.")]
+    async fn plan_relink(&self, Parameters(input): Parameters<shared_plan::EditPlan>) -> Result<CallToolResult, ErrorData> {
+        reply(shared_plan::modify(input,shared_plan::Edit::Relink))
+    }
+
+    #[tool(description = "Report unavailable or changed images and paired captions in the plan.")]
+    async fn plan_validate(&self, Parameters(input): Parameters<shared_plan::Open>) -> Result<CallToolResult, ErrorData> {
+        reply(shared_plan::validate_files(input))
+    }
+
+    #[tool(description = "Start a local quality check with optional min_side and trigger. Poll task_status on this connection.")]
+    async fn dataset_audit(&self, Parameters(input): Parameters<crate::dataset::Audit>) -> Result<CallToolResult, ErrorData> {
+        reply(crate::dataset::dataset_audit(input).map(|task|json!({"task":task})))
+    }
+
+    #[tool(description = "Start a duplicate and integrity scan. Request audit_page with kind 完全重复 or 疑似重复.")]
+    async fn dataset_duplicates(&self, Parameters(input): Parameters<crate::dataset::Audit>) -> Result<CallToolResult, ErrorData> {
+        reply(crate::dataset::dataset_audit(input).map(|task|json!({"task":task,"kinds":["完全重复","疑似重复"]})))
+    }
+
+    #[tool(description = "Poll progress and issue counts of a dataset audit on this connection.")]
+    async fn task_status(&self, Parameters(input): Parameters<crate::dataset::JobId>) -> Result<CallToolResult, ErrorData> {
+        reply(crate::dataset::task_status(input.task))
+    }
+
+    #[tool(description = "Cancel a running audit on this connection.")]
+    async fn task_cancel(&self, Parameters(input): Parameters<crate::dataset::JobId>) -> Result<CallToolResult, ErrorData> {
+        reply(crate::dataset::cancel_task(input.task).map(|_|json!({"requested":true})))
+    }
+
+    #[tool(description = "Read up to 100 issues by task, offset and optional kind.")]
+    async fn audit_page(&self, Parameters(input): Parameters<crate::dataset::Page>) -> Result<CallToolResult, ErrorData> {
+        reply(crate::dataset::audit_page(input))
+    }
+
+    #[tool(description = "Read UTF-8 TXT for a current directory/key/id from library_catalog.")]
+    async fn caption_read(&self, Parameters(input): Parameters<crate::dataset::Query>) -> Result<CallToolResult, ErrorData> {
+        reply(crate::dataset::caption_read(input))
+    }
+
+    #[tool(description = "Write text atomically for file {directory,key,id}. Obtain a fresh ID after writing.")]
+    async fn caption_update(&self, Parameters(input): Parameters<crate::dataset::Update>) -> Result<CallToolResult, ErrorData> {
+        reply(crate::dataset::caption_update(input))
+    }
+
+    #[tool(description = "List recorded 2.0 folder exports for a shared workspace.")]
+    async fn export_history(&self, Parameters(input): Parameters<shared_plan::Workspace>) -> Result<CallToolResult, ErrorData> {
+        reply(crate::plan::history(input.workspace))
+    }
+
+    #[tool(description = "Read image dimensions, file identities and paired caption metadata from a current catalog file.")]
+    async fn gallery_metadata(&self, Parameters(input): Parameters<crate::dataset::Query>) -> Result<CallToolResult, ErrorData> {
+        reply(crate::dataset::metadata(input))
+    }
+
     #[tool(
         description = "Read duration, FPS, display dimensions, rotation, codec, audio presence and desktop playback strategy without saving frames."
     )]

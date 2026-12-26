@@ -63,6 +63,11 @@ export function previewKeys(dialog: HTMLDialogElement, move: (step: number) => v
   query(dialog,'.panel-head').insertBefore(nav,query(dialog,'.panel-head').lastElementChild);
   if (dialog.open) query<HTMLButtonElement>(dialog,'#'+dialog.id+'-close').focus({preventScroll:true});
   dialog.onkeydown = e => {
+    if(e.code==='Delete' && !e.repeat) {
+      e.preventDefault();e.stopPropagation();
+      dialog.querySelector<HTMLButtonElement>('#library-one-delete,#preview-delete')?.click();
+      return;
+    }
     if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'Space') {
       e.preventDefault();
       e.stopPropagation();
@@ -72,12 +77,18 @@ export function previewKeys(dialog: HTMLDialogElement, move: (step: number) => v
   };
 }
 
+export function recycled(app:App,message:string):void {
+  const action=button('gallery-undo-recycle-'+crypto.randomUUID(),'恢复方式','btn');
+  action.onclick=()=>app.notice('请在 Windows 回收站还原，再回图库按 F5。更早的操作可从历史单独撤销。','info');
+  recordUndo(app,message,action);
+}
+
 export function undoGallery(): void {
   document.querySelector<HTMLButtonElement>('#gallery-history-list button')?.click();
 }
 
 export function historyPanel(root:HTMLElement):void {
-  const dialog=createDialog('gallery-history','可撤销的图库操作');
+  const dialog=createDialog('gallery-history','操作历史');
   const list=element('div','stack panel-body desk-list','');
   list.id='gallery-history-list';
   dialog.append(list);

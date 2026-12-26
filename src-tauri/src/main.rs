@@ -13,6 +13,8 @@ mod workspace;
 mod library;
 mod gallery_folders;
 mod organize;
+mod dataset;
+mod clipboard;
 mod gallery_files;
 mod plan;
 mod shared_plan;
@@ -33,6 +35,7 @@ fn main() {
             app.manage(plan::Exports::default());
             app.manage(gallery_folders::Folders::default());
             app.manage(organize::History::default());
+            app.manage(dataset::ThumbCache(app.path().app_cache_dir()?.join("thumbnails-v2")));
             app.manage(ffmpeg::VideoSession::new()?);
             app.manage(http::HttpState::new()?);
             Ok(())
@@ -65,14 +68,29 @@ fn main() {
             shared_plan::shared_list,
             shared_plan::shared_open,
             plan::plan_list,
+            plan::refresh_entries,
             plan::plan_begin,
             plan::plan_append,
             plan::plan_cancel,
             plan::plan_export,
             library::library_list,
+            dataset::dataset_entry,
+            dataset::dataset_reveal,
+            dataset::dataset_audit,
+            dataset::task_status,
+            dataset::audit_page,
+            dataset::cancel_task,
+            dataset::caption_read,
+            dataset::caption_update,
+            dataset::thumbnail,
+            clipboard::clipboard_write,
+            clipboard::clipboard_read,
+            clipboard::clipboard_sequence,
+            clipboard::import_paths,
             organize::transfer_image,
             organize::transfer_png,
             organize::undo_transfer,
+            organize::forget_transfers,
             organize::inspect_folders,
             organize::recycle_folders,
             organize::rename_folder,

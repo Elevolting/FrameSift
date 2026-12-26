@@ -47,6 +47,7 @@ pub enum Decision {
     Accepted,
     Rejected,
     Pending,
+    Hold, Retouch, Recrop, Retag, Duplicate,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]

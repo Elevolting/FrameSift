@@ -15,6 +15,7 @@ import { extract } from './ui/extract';
 import { files } from './ui/files';
 import './styles/image-review.css';
 import './styles/gallery.css';
+import { loadPlanList } from './ui/review-plan';
 import { galleryMeta } from './ui/gallery-meta';
 import { imageCrop } from './ui/image-crop';
 import { imageReview } from './ui/image-review';
@@ -161,7 +162,8 @@ async function start(root: HTMLElement): Promise<void> {
     images.local();
     go('gallery');
   });
-  const metadata = galleryMeta(app);
+  await loadPlanList(app);
+  const metadata = await galleryMeta(app);
   const review = imageReview(page('review'), app, cropper.open, metadata, path => images.link(path));
   const images = gallery(page('gallery'), app, review, cropper.open, metadata);
   const fileStatus = files(page('files'), app);
