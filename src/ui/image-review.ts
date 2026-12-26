@@ -43,7 +43,10 @@ export function imageReview(root: HTMLElement, app: App) {
           <button id="proof-cancel" class="btn" hidden>取消导入</button>
           <input type="file" id="proof-files" multiple accept=".jpg,.jpeg,.png,.webp,.gif,.bmp,.avif,.zip" hidden>
           <input type="file" id="proof-directory" webkitdirectory multiple hidden>
-          <label class="field">分组<select id="proof-group"></select></label>
+          <div class="row">
+            <label class="field grow">分组<select id="proof-group"></select></label>
+            <button id="proof-sync" class="btn" title="读取当前工作区的最新审核判定，清空本次撤销历史" ${desktop && app.project ? '' : 'hidden'}>同步进度</button>
+          </div>
           <div class="stack small">
             <div id="proof-counts" class="row spaced"></div>
             <progress id="proof-progress" aria-label="已审进度" max="1" value="0"></progress>
@@ -125,6 +128,7 @@ export function imageReview(root: HTMLElement, app: App) {
       item.animated ? '动图整张保留。' : ready ? img.naturalWidth + ' × ' + img.naturalHeight + ' px · ' +
         (mark?.crop ? '已框选' : '保留整图') : '正在读取…';
     groups.disabled = busy || !sets.length;
+    control('sync').disabled = busy || !group;
     tag.disabled = busy;
     for (const name of ['open', 'folder']) control(name).disabled = busy;
     control('accept').disabled = busy || !ready;
@@ -223,6 +227,10 @@ export function imageReview(root: HTMLElement, app: App) {
     await load(galleryInputs(items), 'gallery');
   }
 
+  control('sync').onclick = () => {
+    const active = group;
+    if (active) run(app, () => perform(() => switchGroup(active)));
+  };
   groups.onchange = () => {
     groups.blur();
     run(app, () => perform(() => switchGroup(sets[groups.selectedIndex]!)));
@@ -243,7 +251,7 @@ export function imageReview(root: HTMLElement, app: App) {
 
   async function remember(active: Group, item: Picture, mark: Mark): Promise<void> {
     const before = marks[item.id] ?? null;
-    await app.storage.saveMark(active.scope, item.id, mark, tag.value.trim() || active.tag);
+    await app.storage.saveMark(active, item.id, mark, tag.value.trim() || active.tag);
     undo.push({ item, before });
     if (undo.length > 30) undo.shift();
     marks = { ...marks, [item.id]: mark };
@@ -254,7 +262,7 @@ export function imageReview(root: HTMLElement, app: App) {
     const active = group;
     if (!active || !last) return;
     const { item, before } = last;
-    await app.storage.saveMark(active.scope, item.id, before, tag.value.trim() || active.tag);
+    await app.storage.saveMark(active, item.id, before, tag.value.trim() || active.tag);
     if (before) marks = { ...marks, [item.id]: before };
     else {
       const updated = { ...marks };
@@ -327,6 +335,7 @@ export function imageReview(root: HTMLElement, app: App) {
   }));
   control('again').onclick = () => { revisit = true; list = failed(); show(0); };
   control('export').onclick = () => run(app, () => perform(async () => {
+    if (group) await app.storage.checkReview(group);
     const passed = approved();
     info.textContent = '正在导出通过项…';
     const path = await exportImages(tag.value, passed, marks, projectName(app.project));
