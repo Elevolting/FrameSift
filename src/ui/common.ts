@@ -110,6 +110,22 @@ export function createDialog(id: string, title: string): HTMLDialogElement {
   return dialog;
 }
 
+export function confirmAction(message: string): Promise<boolean> {
+  const dialog = createDialog('confirm-action', '确认操作');
+  const actions = element('footer', 'panel-foot', '');
+  const cancel = button('confirm-cancel', '取消', 'btn');
+  const accept = button('confirm-accept', '继续', 'btn ink');
+  cancel.onclick = () => dialog.close();
+  accept.onclick = () => dialog.close('yes');
+  actions.append(cancel, accept);
+  dialog.append(element('p', 'panel-body', message), actions);
+  return new Promise(resolve => {
+    dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue === 'yes'); };
+    dialog.showModal();
+    cancel.focus();
+  });
+}
+
 export function toBox(rect: Rect, size: Size): Box {
   return [rect.y / size.height * 1000, rect.x / size.width * 1000,
     (rect.y + rect.height) / size.height * 1000, (rect.x + rect.width) / size.width * 1000];

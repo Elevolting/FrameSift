@@ -13,12 +13,14 @@ import { element, errorText, query } from './ui/common';
 import type { App } from './ui/common';
 import { extract } from './ui/extract';
 import { files } from './ui/files';
+import './styles/image-review.css';
+import { imageReview } from './ui/image-review';
 import { gallery } from './ui/gallery';
 import { roleLibrary } from './ui/roles';
 import { settings } from './ui/settings';
 import { workbench } from './ui/workbench';
 
-const PAGES: Readonly<Record<Page, string>> = { workbench: '手动取图', extract: 'AI 提取', gallery: '图库', files: '文件', settings: '设置' };
+const PAGES: Readonly<Record<Page, string>> = { workbench: '手动取图', extract: 'AI 提取', gallery: '图库', review: '图集终审', files: '文件', settings: '设置' };
 const pageIds = Object.keys(PAGES) as Page[];
 
 async function start(root: HTMLElement): Promise<void> {
@@ -117,7 +119,7 @@ async function start(root: HTMLElement): Promise<void> {
   const app: App = {
     state, storage, registry, project, go, notice,
     output: name => project ? destination(project.root, storage, name) : Promise.resolve(state.directory),
-    busy: () => bench.busy() || batch.busy() || images.busy() || Boolean(project?.busy()),
+    busy: () => bench.busy() || batch.busy() || images.busy() || review.busy() || Boolean(project?.busy()),
     async refreshRoles() {
       state.roles = await storage.getRoles();
       bench.refresh();
@@ -125,7 +127,11 @@ async function start(root: HTMLElement): Promise<void> {
     },
     async saveGallery(list, folder) {
       await storage.writeGallery(list, folder);
-      await app.refreshGallery();
+      // A capture has a new ID. Avoid re-reading every stored blob after each shot.
+      if (folder === 'captures') {
+        state.gallery = [...state.gallery, ...list];
+        images.refresh();
+      } else await app.refreshGallery();
     },
     async refreshGallery() {
       state.gallery = await storage.getGallery();
@@ -148,17 +154,23 @@ async function start(root: HTMLElement): Promise<void> {
     batch.setSource(selected);
   });
   const batch = extract(page('extract'), app, rolesDialog);
-  const images = gallery(page('gallery'), app);
+  const review = imageReview(page('review'), app);
+  const images = gallery(page('gallery'), app, review.fromGallery);
   const fileStatus = files(page('files'), app);
   const keySettings = settings(page('settings'), app);
   for (const id of pageIds) nav(id).onclick = () => go(id);
   query<HTMLButtonElement>(root, '#brand').onclick = () => go('workbench');
 
   window.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
-      || (current !== 'workbench' && current !== 'extract') || document.querySelector('dialog[open]')) return;
+    const undo = current === 'review' && event.ctrlKey && event.code === 'KeyZ';
+    if (event.defaultPrevented || event.isComposing || (event.ctrlKey && !undo) || event.altKey || event.metaKey || event.shiftKey
+      || (current !== 'workbench' && current !== 'extract' && current !== 'review') || document.querySelector('dialog[open]')) return;
     const target = event.target;
     if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input,textarea,select,[role="textbox"]'))) return;
+    if (current === 'review') {
+      if (!event.repeat && review.shortcut(undo ? 'Undo' : event.code)) event.preventDefault();
+      return;
+    }
     const dispatch = current === 'workbench' ? bench.shortcut : batch.shortcut;
     const scope = current === 'workbench' ? '手动取图' : 'AI 提取';
     const action = ACTION_IDS.find(id => state.shortcuts[id] === event.code && ACTIONS[id].scope === scope);

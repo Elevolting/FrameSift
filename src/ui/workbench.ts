@@ -1,3 +1,4 @@
+import { timelinePreview } from './timeline-preview';
 import { adjust, handles } from '../core/manual-crop';
 import type { Gesture } from '../core/manual-crop';
 import { icon } from '../brand/logo';
@@ -45,22 +46,44 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
             <button class="btn" type="button" id="cancel-prepare">取消加载</button>
           </div>
           <div class="source-frame" id="source-frame" hidden>
-            <video id="source-video" preload="auto" playsinline></video>
+            <video muted id="source-video" preload="auto" playsinline></video>
             <div id="crop-surface" class="crop-surface" aria-label="视频裁剪区域"></div>
           </div>
           <div id="player-hud" class="player-hud" hidden></div>
         </div>
         <div class="transport">
-          <input type="range" id="video-seek" aria-label="视频进度" min="0" max="1" step="any" value="0" disabled>
-          <div class="transport-row">
+          <div class="timeline">
+            <input type="range" id="video-seek" aria-label="视频进度" min="0" max="1" step="any" value="0" disabled>
+            <div id="timeline-preview" aria-hidden="true" hidden>
+              <video muted playsinline disablepictureinpicture preload="metadata"></video>
+              <span class="mono"></span>
+            </div>
+          </div>
+          <div class="transport-row wrap">
             <div class="row">
               <button type="button" class="btn icon-button" id="frame-previous" aria-label="上一帧">${icon('previous')}</button>
               <button type="button" class="btn icon-button play" id="frame-play" aria-label="播放 / 暂停">${icon('play')}</button>
               <button type="button" class="btn icon-button" id="frame-next" aria-label="下一帧">${icon('next')}</button>
               <output class="time mono" id="video-time">00:00.000</output><span class="subtle mono" id="video-total">/ 00:00.000</span>
             </div>
-            <button type="button" class="btn icon-button" id="drawer-toggle" aria-label="切换裁剪抽屉" aria-expanded="true">${icon('panel')}</button>
+            <div class="row">
+              <button type="button" class="btn plum" id="live-shot" title="按当前选框截图到图库，播放不中断">截图到图库</button>
+              <button type="button" class="btn icon-button" id="drawer-toggle" aria-label="切换裁剪抽屉" aria-expanded="true">${icon('panel')}</button>
+            </div>
           </div>
+          <div class="row wrap player-options">
+            <button type="button" class="btn" id="toggle-audio" aria-pressed="false">开启声音</button>
+            <input type="range" id="player-volume" aria-label="音量" min="0" max="100" value="60">
+            <select id="playback-rate" aria-label="播放倍速">
+              <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option>
+              <option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+            </select>
+            <label class="row grow" title="拖动进度条时每秒最多请求的帧数，实际刷新率取决于解码速度">
+              拖动预览<input id="scrub-rate" type="range" min="1" max="30" value="15">
+              <output class="mono" id="scrub-label">15 FPS</output>
+            </label>
+          </div>
+          <output id="shot-feedback" class="mono muted" aria-live="polite" hidden></output>
         </div>
         <footer class="player-footer" id="player-keys"></footer>
       </section>
@@ -122,6 +145,50 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
   const drawer = query(root, '#crop-drawer');
   const toggle = query<HTMLButtonElement>(root, '#drawer-toggle');
   const decoder = createDecoder(video);
+  const dismissPreview = timelinePreview(query(root, '#timeline-preview'), slider, video);
+  const shot = query<HTMLButtonElement>(root, '#live-shot');
+  const feedback = query(root, '#shot-feedback');
+  const audio = query<HTMLButtonElement>(root, '#toggle-audio');
+  const volume = query<HTMLInputElement>(root, '#player-volume');
+  const rate = query<HTMLSelectElement>(root, '#playback-rate');
+  const fps = query<HTMLInputElement>(root, '#scrub-rate');
+  let scrubbing = false;
+  let resume = false;
+  let settling = false;
+  let requested: number | null = null;
+  let running = false;
+  let wake: (() => void) | null = null;
+  let shots = 0;
+  let saves = Promise.resolve();
+  video.muted = true;
+  video.volume = volume.valueAsNumber / 100;
+  function sound(): void {
+    const silent = playback && !(playback instanceof File) && !playback.hasAudio;
+    volume.disabled = audio.disabled = !source || !!silent;
+    audio.textContent = silent ? '无音轨' : video.muted ? '开启声音' : '静音';
+    audio.setAttribute('aria-pressed', String(!video.muted));
+    volume.style.setProperty('--range-progress', volume.value + '%');
+  }
+  audio.onclick = () => {
+    if (video.muted && !video.volume) {
+      volume.value = '60';
+      video.volume = 0.6;
+    }
+    video.muted = !video.muted;
+    sound();
+  };
+  volume.oninput = () => {
+    video.volume = volume.valueAsNumber / 100;
+    video.muted = !video.volume;
+    sound();
+  };
+  rate.onchange = () => { video.playbackRate = Number(rate.value); rate.blur(); };
+  fps.oninput = () => {
+    query(root, '#scrub-label').textContent = fps.value + ' FPS';
+    fps.style.setProperty('--range-progress', (fps.valueAsNumber - 1) / 29 * 100 + '%');
+  };
+  fps.dispatchEvent(new Event('input'));
+  for (const range of [slider, fps, volume]) range.addEventListener('pointerup', () => range.blur());
   let source: Source | null = null;
   let playback: Playback | null = null;
   let ratio: Ratio = 'free';
@@ -178,7 +245,10 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
 
   function refresh(): void {
     const loaded = source !== null;
-    for (const control of [previous, play, next, slider, save]) control.disabled = !loaded || seeking || writing || scan !== null;
+    for (const control of [previous, play, next, save]) control.disabled = !loaded || seeking || writing || scan !== null;
+    slider.disabled = !loaded || (seeking && !scrubbing) || writing || !!scan;
+    shot.disabled = !loaded || seeking || writing || !!scan;
+    sound();
     lock.disabled = !manual;
     if (!manual) lock.checked = false;
     keep.disabled = lock.checked;
@@ -191,20 +261,28 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
     cancel.hidden = scan === null;
     prepareStatus.hidden = prepareJobId === null || seeking;
     choose.disabled = seeking || scan !== null || writing;
+    if (shots) choose.disabled = true;
     if (desktop) choose.innerHTML = icon('upload') + (loaded ? '更换文件' : '打开视频');
     query(root, '#enabled-role-count').textContent = `${app.state.roles.filter(role => role.enabled).length} 个启用`;
     query(root, '#padding-value').textContent = pad.value + '%';
     const crop = selection();
     query(root, '#crop-origin').textContent = crop ? `${crop.x} / ${crop.y}` : '—';
     query(root, '#crop-dimensions').textContent = crop ? `${crop.width} × ${crop.height}` : source ? `${source.width} × ${source.height}` : '—';
-    save.innerHTML = icon('save') + (crop ? '保存当前裁剪' : '保存当前帧');
+    save.innerHTML = icon('save') + (!video.paused ? '截图到图库 · 继续播放' : crop ? '保存当前裁剪' : '保存当前帧');
     for (const item of ratioButtons.querySelectorAll('button')) item.setAttribute('aria-pressed', String(item.dataset.ratio === ratio));
 
     surface.replaceChildren();
     list.replaceChildren();
     hud.hidden = !crop;
     if (crop) hud.textContent = `${crop.width} × ${crop.height} px`;
-    if (source && !video.paused) hud.hidden = true;
+    if (source && !video.paused) {
+      hud.hidden = true;
+      if (crop) {
+        const outline = boxView(crop, undefined, false, -2, source);
+        outline.classList.add('live-crop');
+        surface.append(outline);
+      }
+    }
     if (source && video.paused) {
       const size = source;
       for (const [i, match] of matches.entries()) {
@@ -226,6 +304,7 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
 
   function timing(): void {
     if (!source) return;
+    if (scrubbing) return;
     const time = decoder.time();
     query(root, '#video-time').textContent = clock(time);
     query(root, '#video-time').dataset.time = String(time);
@@ -277,7 +356,10 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
   }
 
   async function load(input: VideoInput, time: number | null): Promise<void> {
-    if (seeking || scan || writing) throw new Error('请等待当前帧操作结束');
+    if (seeking || scan || writing || shots) throw new Error('请等待当前帧操作结束');
+    dismissPreview();
+    video.muted = true;
+    feedback.hidden = true;
     const previousJobId = prepareJobId;
     const jobId = input instanceof File ? null : crypto.randomUUID();
     prepareJobId = jobId;
@@ -321,13 +403,14 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
       if (!(playback instanceof File)) videoName.textContent = `${STRATEGY_LABEL[playback.strategy]} · 正在打开…`;
       const { signal } = new AbortController();
       source = await decoder.open(playback, signal);
+      video.playbackRate = Number(rate.value);
       await app.project?.recordSource(source);
       frame.style.setProperty('--aspect', String(source.width / source.height));
       video.style.width = video.videoWidth === source.width ? '' : `${100 * video.videoWidth / source.width}%`;
       video.style.height = video.videoHeight === source.height ? '' : `${100 * video.videoHeight / source.height}%`;
       frame.style.overflow = video.style.width || video.style.height ? 'hidden' : '';
       videoName.textContent = source.name;
-      dimensions.textContent = `${source.width} × ${source.height}${playback instanceof File ? '' : ' · ' + STRATEGY_LABEL[playback.strategy]}`;
+      dimensions.textContent = `${source.width} × ${source.height}${playback instanceof File ? '' : ' · ' + playback.fps.toFixed(2) + ' FPS · ' + STRATEGY_LABEL[playback.strategy]}`;
       query(root, '#video-total').textContent = '/ ' + clock(source.duration);
       slider.max = String(source.duration);
       if (time !== null) await decoder.seek(time + 0.0002, signal);
@@ -403,6 +486,34 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
     }
   }
 
+  function snapshot(): void {
+    if (!source || !playback || seeking || writing || scan) return;
+    if (shots >= 5) return app.notice('已有 5 张截图正在写入，请稍后再截。', 'info');
+    const time = decoder.time();
+    const rect = selection() ?? fullFrame(source);
+    const match = matches[active];
+    // Start the canvas copy or original-source decode before yielding to another frame.
+    const item = galleryItem(video, playback, source, time, rect, match?.role ?? null,
+      match?.label ?? '手动裁剪', match?.caption ?? '');
+    shots++;
+    choose.disabled = true;
+    feedback.hidden = false;
+    feedback.textContent = clock(time) + ' · 正在保存 ' + shots + ' 张';
+    const previousSave = saves;
+    const saved = Promise.all([previousSave, item]).then(async ([, capture]) => {
+      await app.saveGallery([capture], 'captures');
+      feedback.textContent = clock(time) + ' · ' + rect.width + ' × ' + rect.height + (app.project ? ' · 已保存到 captures/' : ' · 已保存到图库');
+    });
+    saves = saved.catch(async (error: Error) => {
+      feedback.textContent = clock(time) + ' · 截图失败';
+      app.notice(String(error), 'error');
+      await previousSave;
+    }).finally(() => {
+      shots--;
+      if (!shots) refresh();
+    });
+  }
+
   async function saveItems(picked: readonly Match[], crop: Rect | null): Promise<void> {
     const current = source;
     const media = playback;
@@ -416,6 +527,7 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
         ? await Promise.all(picked.map(match => galleryItem(video, media, current, time,
           fitCrop(fromBox(match.bbox, current), current, ratio, pad.valueAsNumber / 100), match.role, match.label, match.caption)))
         : [await galleryItem(video, media, current, time, crop ?? fullFrame(current), null, '手动裁剪', '')];
+      await saves;
       await app.saveGallery(items, 'captures');
       if (app.project) {
         app.notice(`已将 ${items.length} 张原图保存到 captures/，可从图库导出数据集`, 'ok');
@@ -423,10 +535,10 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
       }
       const directory = app.state.directory;
       if (directory) {
-        await exportFolder(directory, items);
+        await exportFolder(directory, items, null);
         app.notice(`已存入图库，并写入 ${items.length} 对 PNG + TXT`, 'ok');
       } else {
-        if (items.length === 1) savePNG(items[0]!);
+        if (items.length === 1) savePNG(items[0]!, null, 1);
         app.notice(`已保存 ${items.length} 张 PNG 到图库${items.length > 1 ? '，可在图库批量导出' : ''}`, 'ok');
       }
     } finally {
@@ -526,17 +638,67 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
     if (file && !desktop) run(app, () => load(file, null));
   };
   if (desktop) run(app, async () => { await watchDesktopDrop(stage, input => run(app, () => load(input, null))); });
-  slider.onchange = () => run(app, () => move(slider.valueAsNumber, 1));
+  async function preview(): Promise<void> {
+    if (running) return;
+    running = true;
+    try {
+      const signal = new AbortController().signal;
+      while (requested !== null) {
+        const target = requested;
+        requested = null;
+        const started = performance.now();
+        await decoder.seek(target, signal);
+        const delay = 1000 / fps.valueAsNumber - (performance.now() - started);
+        if (!settling && delay > 0) await new Promise<void>(resolve => {
+          const timer = window.setTimeout(resolve, delay);
+          wake = () => { window.clearTimeout(timer); resolve(); };
+        });
+        wake = null;
+      }
+      if (settling && resume && !root.hidden && video.currentTime < video.duration) await video.play();
+    } catch (error) {
+      settling = true;
+      requested = null;
+      throw error;
+    } finally {
+      running = false;
+      if (settling) {
+        scrubbing = seeking = settling = resume = false;
+        timing();
+        refresh();
+      }
+    }
+  }
   slider.oninput = () => {
-    query(root, '#video-time').textContent = clock(slider.valueAsNumber);
-    slider.style.setProperty('--range-progress', slider.valueAsNumber / Number(slider.max) * 100 + '%');
+    if (!scrubbing) {
+      resume = !video.paused;
+      video.pause();
+      scrubbing = seeking = true;
+      frameChanged();
+      refresh();
+    }
+    settling = false;
+    requested = slider.valueAsNumber;
+    query(root, '#video-time').textContent = clock(requested);
+    slider.style.setProperty('--range-progress', requested / Number(slider.max) * 100 + '%');
+    run(app, preview);
   };
+  function finishDrag(): void {
+    if (!scrubbing || settling) return;
+    settling = true;
+    wake?.();
+    requested = slider.valueAsNumber;
+    run(app, preview);
+  }
+  slider.onchange = slider.onpointercancel = finishDrag;
+  slider.addEventListener('pointerup', finishDrag);
   pad.oninput = refresh;
   clear.onclick = () => { clearSelection(); refresh(); };
   play.onclick = () => run(app, togglePlay);
   next.onclick = () => run(app, () => move(null, 1));
   previous.onclick = () => run(app, () => move(null, -1));
-  save.onclick = () => run(app, () => saveItems(matches[active] ? [matches[active]!] : [], selection()));
+  shot.onclick = snapshot;
+  save.onclick = () => !video.paused ? snapshot() : run(app, () => saveItems(matches[active] ? [matches[active]!] : [], selection()));
   saveMatches.onclick = () => run(app, () => saveItems(matches, null));
   locate.onclick = () => run(app, locateFrame);
   cancel.onclick = () => scan?.abort();
@@ -573,5 +735,5 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
   }
 
   view();
-  return { busy: () => writing || seeking || !!scan || !!prepareJobId, load, shortcut, refresh: view, chooseSource, pause: () => video.pause(), activeSource: () => source };
+  return { busy: () => shots > 0 || writing || seeking || !!scan || !!prepareJobId, load, shortcut, refresh: view, chooseSource, pause: () => { dismissPreview(); resume = false; if (scrubbing) finishDrag(); video.pause(); }, activeSource: () => source };
 }

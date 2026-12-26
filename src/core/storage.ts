@@ -1,3 +1,4 @@
+import type { Group, Mark, Decisions } from './image-review';
 import type { Project } from './project';
 import type { Root } from './project-files';
 import type { Action, AIConfig, Directory, GalleryItem, Json, JsonObject, Protocol, ReviewSession, Role, Shortcuts } from './types';
@@ -91,6 +92,41 @@ function openDatabase(name: string): Promise<IDBDatabase> {
   });
 }
 
+interface SavedMark { mark: Mark | null; label: string }
+
+function markKey(scope: string, id: string): string {
+  return 'proof-item:' + scope + ':' + id;
+}
+
+function readReview(db: IDBDatabase, group: Group): Promise<{ marks: Decisions; label: string }> {
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('files', 'readwrite');
+    const store = transaction.objectStore('files');
+    const previous: IDBRequest<Decisions | undefined> = store.get('image-review:' + group.key);
+    const label: IDBRequest<string | undefined> = store.get('proof-label:' + group.scope + group.key);
+    const marks: Decisions = {};
+    const labels = new Set<string>();
+    for (const { id } of group.images) {
+      const key = markKey(group.scope, id);
+      const request: IDBRequest<SavedMark | undefined> = store.get(key);
+      request.onsuccess = () => {
+        const entry = request.result;
+        if (entry?.mark) {
+          marks[id] = entry.mark;
+          labels.add(entry.label);
+        } else if (!entry && previous.result?.[id]) {
+          // Import an exact development-build batch once. Reset markers take precedence.
+          marks[id] = previous.result[id];
+          store.put({ mark: marks[id], label: group.tag }, key);
+        }
+      };
+    }
+    transaction.oncomplete = () => resolve({ marks,
+      label: label.result || (labels.size === 1 ? [...labels][0]! : group.tag) });
+    transaction.onabort = () => reject(transaction.error ?? new Error('读取终审进度失败'));
+  });
+}
+
 export async function createStorage(project: Project | null) {
   const db = await openDatabase(project ? DB_NAME + ':' + project.id : DB_NAME);
 
@@ -129,6 +165,15 @@ export async function createStorage(project: Project | null) {
     getDirectory: () => transact<Directory | undefined>('files', 'readonly', store => store.get('directory')),
     putDirectory: (directory: Directory) => transact('files', 'readwrite', store => store.put(directory, 'directory')),
     resetDirectory: () => transact('files', 'readwrite', store => store.delete('directory')),
+    imageReview: (group: Group) => readReview(db, group),
+    saveMark: (scope: string, id: string, mark: Mark | null, label: string) =>
+      transact('files', 'readwrite', store => store.put({ mark, label }, markKey(scope, id))),
+    saveReviewLabel: (group: Group, label: string) =>
+      transact('files', 'readwrite', store => store.put(label, 'proof-label:' + group.scope + group.key)),
+    resetReview: (group: Group) => transact('files', 'readwrite', store => {
+      for (const image of group.images) store.put({ mark: null, label: group.tag }, markKey(group.scope, image.id));
+      return store.delete('proof-label:' + group.scope + group.key);
+    }),
     getReviewSessions: () => transact<ReviewSession[]>('review_sessions', 'readonly', store => store.getAll()),
     getReviewSession: (id: string) => transact<ReviewSession | undefined>('review_sessions', 'readonly', store => store.get(id)),
     putReviewSession: (session: ReviewSession) => transact<IDBValidKey>('review_sessions', 'readwrite', store => store.put(session)),

@@ -1,3 +1,4 @@
+import type { Project } from './project';
 import { write } from './project-files';
 import JSZip from 'jszip';
 import { desktop, native, writeDesktopPair } from './runtime';
@@ -18,7 +19,7 @@ export function normalizeCaption(trigger: string, caption: string): string {
 type ManifestMetadata = Omit<ExportManifestEntry, 'file_name' | 'caption_file' | 'caption'>;
 type Split = 'train' | 'val';
 type SerializedManifestEntry = ExportManifestEntry & { split?: Split };
-type DatasetEntry = Pick<SerializedManifestEntry, 'file_name' | 'role' | 'role_id' | 'split'>;
+type DatasetEntry = Pick<SerializedManifestEntry, 'file_name' | 'role' | 'role_id' | 'split'> & { time?: number };
 
 function manifestMetadata(item: GalleryItem): ManifestMetadata {
   const provenance = item.provenance;
@@ -143,6 +144,28 @@ function buildDatasetConfig(entries: readonly DatasetEntry[], imageRoot: string,
   return general + '\n[[datasets]]\n\n' + subsets.join('\n');
 }
 
+export function projectName(project: Project | null): string | null {
+  if (!project) return null;
+  const root = project.workspace;
+  const name = typeof root === 'string' ? root.split(/[\\/]/).filter(Boolean).filter(p => p !== '.framesift').at(-1) : root.name;
+  return cleanName(name || 'FrameSift');
+}
+
+export function numbered(prefix: string, index: number): string {
+  return prefix + '_' + String(index).padStart(4, '0');
+}
+
+function lastNumber(prefix: string, names: Iterable<string>): number {
+  let last = 0;
+  for (const path of names) {
+    const stem = path.split('/').at(-1)!.replace(/\.[^.]+$/, '').toLowerCase();
+    if (!stem.startsWith(prefix.toLowerCase() + '_')) continue;
+    const suffix = stem.slice(prefix.length + 1);
+    if (/^(?:\d{4}|[1-9]\d{4,11})$/.test(suffix)) last = Math.max(last, Number(suffix));
+  }
+  return last;
+}
+
 function cleanName(value: string): string {
   const clean = value.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim().replace(/[. ]+$/, '').slice(0, 74).replace(/[. ]+$/, '');
   return !clean || /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?: *\.|$)/i.test(clean) ? '_' + (clean || '未分类') : clean;
@@ -216,16 +239,17 @@ export function download(blob: Blob, name: string): void {
 
 type ZipResult = { kind: 'saved'; path: string } | { kind: 'cancelled' } | { kind: 'web' };
 
-export async function exportZip(items: readonly GalleryItem[], directory: Directory | string | null): Promise<ZipResult> {
+export async function exportZip(items: readonly GalleryItem[], directory: Directory | string | null, project: Project | null): Promise<ZipResult> {
   const zip = new JSZip();
   const used = new Set<string>();
+  const prefix = projectName(project);
   const entries: SerializedManifestEntry[] = [];
   const shotWindowSec = 3;
   const groupCount = new Set(items.map(item => shotGroupKey(item, shotWindowSec))).size;
   const splits = groupCount >= 10 ? assignGroupSplits(items, 0.1, shotWindowSec) : null;
   for (const { path, stem, item } of organize(items, [MANIFEST_NAME, DATASET_CONFIG_NAME], [])) {
     const split = splits?.get(item.id);
-    const name = allocate(`${split ? split + '/' : ''}${path}/${stem}`, used);
+    const name = allocate(`${split ? split + '/' : ''}${path}/${prefix ? numbered(prefix, entries.length + 1) : stem}`, used);
     const entry = buildManifestEntry(item, name + '.png', name + '.txt');
     zip.file(entry.file_name, item.png);
     zip.file(entry.caption_file, entry.caption);
@@ -235,9 +259,14 @@ export async function exportZip(items: readonly GalleryItem[], directory: Direct
   zip.file(DATASET_CONFIG_NAME, buildBalancedSdScriptsToml(entries, '.', MAX_CONCEPT_REPEATS));
   const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
   if (directory) {
-    const name = Date.now() + '-' + crypto.randomUUID() + '.zip';
+    if (!prefix) throw new Error('缺少工作区项目名');
+    if (typeof directory === 'string') {
+      const header = JSON.stringify({ directory, prefix }) + '\n';
+      const path = await native<string>('save_project_zip', await new Blob([header, blob]).arrayBuffer());
+      return { kind: 'saved', path };
+    }
+    const name = numbered(prefix, lastNumber(prefix, [...await listNames(directory)].filter(n => n.endsWith('.zip'))) + 1) + '.zip';
     await write(directory, name, blob, null);
-    if (typeof directory === 'string') return { kind: 'saved', path: directory.replace(/[\\/]+$/, '') + '\\' + name };
   } else if (desktop) {
     const path = await native<string | null>('save_zip_as', await blob.arrayBuffer());
     if (path === null) return { kind: 'cancelled' };
@@ -306,23 +335,26 @@ async function readManifest(root: Directory): Promise<DatasetEntry[]> {
     if (typeof file_name !== 'string' || typeof role !== 'string' || (role_id !== null && typeof role_id !== 'string') ||
         (split !== undefined && split !== 'train' && split !== 'val') ||
         file_name.split('/').some(part => !part || /[<>:"\\|?*\u0000-\u001f]|[. ]$/.test(part))) throw invalid();
-    const entry = { file_name, role, role_id };
+    const entry = { file_name, role, role_id, ...(typeof value.time === 'number' ? { time: value.time } : {}) };
     return [split === undefined ? entry : { ...entry, split }];
   });
 }
 
-export async function exportFolder(root: Directory | string | null, items: readonly GalleryItem[]): Promise<void> {
+export async function exportFolder(root: Directory | string | null, items: readonly GalleryItem[], project: Project | null): Promise<void> {
   if (!root) throw new Error('请先在「文件」新建工作区，或选择输出目录');
-  if (typeof root === 'string') await exportDesktopDirectory(root, items);
-  else await exportDirectory(root, items);
+  if (typeof root === 'string') await exportDesktopDirectory(root, items, projectName(project));
+  else await exportDirectory(root, items, projectName(project));
 }
 
-export async function exportDirectory(root: Directory, items: readonly GalleryItem[]): Promise<void> {
+export async function exportDirectory(root: Directory, items: readonly GalleryItem[], prefix: string | null): Promise<void> {
   const permission = await root.requestPermission({ mode: 'readwrite' });
   if (permission !== 'granted') throw new DOMException('请授予所选数据集目录写入权限', 'NotAllowedError');
   if (!items.length) return;
   const write = async (): Promise<void> => {
     const entries = await readManifest(root);
+    const numberedFiles = entries.filter(entry => entry.time === undefined || entry.time < 100
+      || !entry.file_name.endsWith('_' + Math.round(entry.time * 1_000_000) + '.png'));
+    let sequence = prefix ? lastNumber(prefix, numberedFiles.map(entry => entry.file_name)) : 0;
     const existingConfig = await existingExportFile(root, DATASET_CONFIG_NAME);
     if (existingConfig) {
       const text = await (await existingConfig.getFile()).text();
@@ -344,7 +376,10 @@ export async function exportDirectory(root: Directory, items: readonly GalleryIt
           target = { handle, used: await listNames(handle) };
           paths.set(path, target);
         }
-        const name = allocate(stem, target.used);
+        if (prefix) {
+          while (['.png', '.txt'].some(ext => target.used.has(numbered(prefix, sequence + 1).toLowerCase() + ext))) sequence++;
+        }
+        const name = allocate(prefix ? numbered(prefix, ++sequence) : stem, target.used);
         const png = name + '.png';
         const txt = name + '.txt';
         const entry = buildManifestEntry(item, `${target.handle.name}/${png}`, `${target.handle.name}/${txt}`);
@@ -387,7 +422,7 @@ export async function exportDirectory(root: Directory, items: readonly GalleryIt
   await navigator.locks.request('framesift-directory-export', write);
 }
 
-export async function exportDesktopDirectory(directory: string, items: readonly GalleryItem[]): Promise<void> {
+export async function exportDesktopDirectory(directory: string, items: readonly GalleryItem[], prefix: string | null): Promise<void> {
   let written = 0;
   let batch: GalleryItem[] = [];
   let batchSize = 0;
@@ -398,7 +433,7 @@ export async function exportDesktopDirectory(directory: string, items: readonly 
       role: cleanName(item.label), stem: frameStem(item), caption: normalizeCaption(item.trigger, item.caption),
       manifest: manifestMetadata(item),
     });
-    const target = { directory, ...frame(first) };
+    const target = { directory, prefix, ...frame(first) };
     try {
       if (rest.length) {
         const request = { ...target, batch: {
@@ -426,6 +461,8 @@ export async function exportDesktopDirectory(directory: string, items: readonly 
   await flush();
 }
 
-export function savePNG(item: GalleryItem): void {
+export function savePNG(item: GalleryItem, project: Project | null, index: number): void {
+  const prefix = projectName(project);
+  if (prefix) return download(item.png, numbered(prefix, index) + '.png');
   download(item.png, `${cleanName(item.source.name.replace(/\.[^.]+$/, ''))}_${Math.round(item.time * 1_000_000)}.png`);
 }

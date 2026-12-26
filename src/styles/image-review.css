@@ -1,0 +1,30 @@
+.proof-grid { display: grid; grid-template-columns: minmax(0, 1fr) 302px; gap: 20px; align-items: start; }
+#proof-position { flex: none; }
+#proof-stage {
+  --stage: clamp(290px, calc(100dvh - 340px), 1000px);
+  display: grid; place-items: center; height: var(--stage);
+  background: #eeedf0; overflow: hidden;
+}
+#proof-empty { color: var(--muted); text-align: center; padding: 20px; }
+#proof-empty h2 { color: var(--ink); }
+#proof-frame {
+  position: relative; overflow: hidden; touch-action: none; cursor: crosshair; user-select: none;
+  aspect-ratio: var(--aspect); width: min(100%, calc(var(--stage) * var(--aspect)));
+}
+#proof-frame.animated { cursor: default; }
+#proof-image { width: 100%; height: 100%; }
+#proof-box {
+  position: absolute; outline: 2px solid white; border: 2px solid var(--plum);
+  box-shadow: 0 0 0 5000px #10121888; pointer-events: none;
+  color: white; text-shadow: 0 1px 3px black; font: 600 12px/1.5 var(--mono); white-space: nowrap;
+}
+#proof-progress { width: 100%; height: 8px; accent-color: var(--plum); }
+#proof-info, #proof-path { font-size: 12px; overflow-wrap: anywhere; }
+#proof-reject { color: var(--danger); }
+#proof-accept, #proof-reject { min-width: 95px; }
+.proof-grid .field, .proof-grid .panel, .proof-grid .panel-body { min-width: 0; }
+.proof-grid .panel-body { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 840px) {
+  .proof-grid { grid-template-columns: minmax(0, 1fr); }
+  .proof-grid aside { grid-row: 1; }
+}

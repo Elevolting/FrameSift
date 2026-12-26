@@ -252,6 +252,9 @@ struct Metadata {
     width: u32,
     height: u32,
     fps: f64,
+    has_audio: bool,
+    #[serde(skip)]
+    audio_codec: Option<String>,
     rotation: i32,
     start_time: f64,
     duration: f64,
@@ -285,6 +288,9 @@ fn parse_probe(json: &[u8], path: &Path) -> Result<Metadata, VideoError> {
     let invalid = |field: &str| {
         VideoError::Invalid(format!("FFprobe 未提供「{}」的有效{field}", path.display()))
     };
+    let audio = probe.streams.iter().find(|s| s.codec_type == "audio");
+    let has_audio = audio.is_some();
+    let audio_codec = audio.and_then(|s| s.codec_name.clone());
     let (video_stream, stream) = probe
         .streams
         .into_iter()
@@ -368,6 +374,8 @@ fn parse_probe(json: &[u8], path: &Path) -> Result<Metadata, VideoError> {
     .find_map(rate)
     .ok_or_else(|| invalid("帧率"))?;
     Ok(Metadata {
+        has_audio,
+        audio_codec,
         width,
         height,
         fps,
@@ -420,7 +428,9 @@ fn strategy(metadata: &Metadata, path: &Path) -> Strategy {
         "webm" => metadata.container.split(',').any(|name| name == "webm"),
         _ => false,
     };
-    match (compatible, direct) {
+    let playable_audio = !metadata.has_audio
+        || matches!(metadata.audio_codec.as_deref(), Some("aac" | "mp3" | "opus" | "vorbis"));
+    match (compatible, direct && playable_audio) {
         (true, true) => Strategy::Direct,
         (true, false) => Strategy::Remux,
         (false, _) => Strategy::Transcode,
@@ -915,7 +925,10 @@ fn prepare(
             "0.25",
         ]);
         input_args(&mut cmd, &path);
-        cmd.args(["-map", &format!("0:{}", metadata.stream), "-an"]);
+        cmd.args(["-map", &format!("0:{}", metadata.stream)]);
+        if metadata.has_audio {
+            cmd.args(["-map", "0:a:0", "-c:a", "aac", "-ac", "2", "-b:a", "160k"]);
+        }
         match strategy {
             Strategy::Remux => {
                 cmd.args(["-c:v", "copy"]);
@@ -931,7 +944,7 @@ fn prepare(
                 };
                 cmd.args([
                     "-vf",
-                    &format!("setpts=PTS-STARTPTS,{resize},setsar=1"),
+                    &format!("{resize},setsar=1"),
                     "-fps_mode",
                     "passthrough",
                     "-enc_time_base",
@@ -1796,7 +1809,7 @@ mod tests {
     use super::*;
 
     const PROBE: &[u8] = br#"{"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"3.20","start_time":"0.25"},
-        "streams":[{"index":0,"codec_type":"audio"},{"index":1,"codec_type":"video","disposition":{"attached_pic":1}},
+        "streams":[{"index":0,"codec_type":"audio","codec_name":"aac"},{"index":1,"codec_type":"video","disposition":{"attached_pic":1}},
         {"index":2,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p","width":640,"height":360,
           "avg_frame_rate":"30000/1001","r_frame_rate":"30/1","start_time":"0.50","color_space":"bt709","ignored":true}]}"#;
 
@@ -1910,6 +1923,7 @@ mod tests {
             (metadata.width, metadata.height, metadata.stream),
             (640, 360, 2)
         );
+        assert!(metadata.has_audio);
         assert_eq!(metadata.video_stream, 1);
         assert_eq!(
             (metadata.fps, metadata.duration, metadata.start_time),

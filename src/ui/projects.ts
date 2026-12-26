@@ -4,7 +4,7 @@ import { openProject } from '../core/project';
 import type { Root } from '../core/project-files';
 import type { PickerWindow } from '../core/types';
 import type { App } from './common';
-import { button, element, query, run } from './common';
+import { confirmAction, button, element, query, run } from './common';
 
 const display = (root: Root) => typeof root === 'string' ? root : root.name;
 
@@ -38,7 +38,7 @@ export function projects(panel: HTMLElement, app: App): () => void {
   async function switchTo(pick: () => Promise<Root | null>, create: boolean): Promise<void> {
     if (switching) return;
     if (app.busy()) throw new Error('采集、审核或写入尚未结束，请稍后再切换');
-    if (!window.confirm('选择工作区后将重新加载页面，未保存的选框和播放位置会丢失。非空素材目录会使用独立的 .framesift 子目录。继续吗？')) return;
+    if (!await confirmAction('选择工作区后将重新加载页面，未保存的选框和播放位置会丢失。非空素材目录会使用独立的 .framesift 子目录。继续吗？')) return;
     switching = true;
     panel.inert = true;
     try {
@@ -71,7 +71,7 @@ export function projects(panel: HTMLElement, app: App): () => void {
     : picker.showDirectoryPicker!({ id: 'framesift-project', mode: 'readwrite' }), true));
   query(panel, '#leave-project').onclick = () => run(app, async () => {
     if (switching || app.busy()) throw new Error('请等待当前任务结束');
-    if (!window.confirm('关闭当前项目并重新加载本机图库？未保存的选框将丢失。')) return;
+    if (!await confirmAction('关闭当前项目并重新加载本机图库？未保存的选框将丢失。')) return;
     const recent = (await app.registry.projects())?.recent ?? [];
     await app.registry.setProjects({ active: null, recent });
     location.reload();

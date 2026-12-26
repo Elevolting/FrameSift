@@ -10,7 +10,7 @@ import { createDecoder, measureFrame, previewFrame, selectFramesAdaptive, select
 import type { FrameStats } from '../core/video';
 import type { SelectedVideo } from './workbench';
 import type { App } from './common';
-import { blobImage, button, captureCrop, clearURLs, clock, element, galleryItemsFromFrame, keyLabel, query, rolePill, run, sectionHeading, selectOptions } from './common';
+import { confirmAction, blobImage, button, captureCrop, clearURLs, clock, element, galleryItemsFromFrame, keyLabel, query, rolePill, run, sectionHeading, selectOptions } from './common';
 
 const STATUS: Record<ReviewStatus, string> = { pending: '待审核', accepted: '已接收', rejected: '已拒绝', missed: '未命中', error: '失败' };
 const UNCERTAIN = '身份不确定';
@@ -1105,7 +1105,7 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
       if (pendingSave) await pendingSave;
       if (kind === 'gallery') await app.saveGallery(items, 'gallery');
       else if (kind === 'zip') return await exportZipSelection(app, items);
-      else await exportFolder(await app.output('dataset'), items);
+      else await exportFolder(await app.output('dataset'), items, app.project);
       app.notice(`已${kind === 'gallery' ? '存入图库' : '导出'} ${items.length} 张裁剪`, 'ok');
     } finally {
       exporting = false;
@@ -1135,7 +1135,7 @@ export function extract(root: HTMLElement, app: App, openRoles: () => void) {
   async function deleteSession(): Promise<void> {
     if (sessionLocked()) return;
     const record = savedSessions.find(item => item.id === restoreChoice.value);
-    if (!record || !window.confirm(`删除「${record.sourceName}」的审核记录及其中的编辑？`)) return;
+    if (!record || !await confirmAction(`删除「${record.sourceName}」的审核记录及其中的编辑？`)) return;
     deletingSession = true;
     refresh();
     render();

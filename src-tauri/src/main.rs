@@ -5,6 +5,7 @@ mod fs_export;
 mod http;
 mod mcp;
 mod paths;
+mod review;
 mod workspace;
 
 use tauri::{Manager, RunEvent};
@@ -37,6 +38,8 @@ fn main() {
             http::cancel_ai_http_post,
             fs_export::export_frame_pair,
             fs_export::save_zip_as,
+            fs_export::save_project_zip,
+            review::export_review,
             paths::workspace_resolve,
             paths::workspace_paths,
             paths::workspace_destination,
