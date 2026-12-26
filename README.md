@@ -53,6 +53,20 @@
 
 ---
 
+## 1.4.0 · External datasets and review plans
+
+### Review an existing dataset on Windows
+
+1. Open **人工终审 → 新建 / 继续工作计划**. Name the plan, select one or more folders or paste their paths, then start. The queue includes images in subfolders. Overlapping selections count each path once. Copies with different paths keep separate decisions. No video or AI credentials are required.
+2. Use `A` to accept, `D` to reject, the arrows to revisit images and a drag to crop. Expand the paired TXT to inspect it. Reopen the plan in the same workspace or local gallery to resume. A change to the path, size or modification time of the image or its paired text requires a fresh decision.
+3. Choose an existing parent directory and enter a new folder name. **导出为一个文件夹** puts all accepted images in that folder regardless of count. Uncropped files and matching TXT files keep their bytes. Crops become PNGs. Name collisions get matching suffixes for the pair. Existing output folders are protected. Choose a destination outside the input tree to keep exported copies out of later scans.
+
+### Gallery and independent AI cropping
+
+- Search video sources and browse linked folders and subfolders. Desktop links survive restarts. Refresh a folder, reveal a file in Explorer or start a plan from the folder. Removing a link leaves the originals untouched. Project captures and crops have separate folder shortcuts. The local gallery uses application storage and provides an output folder shortcut. Browser folder links last for the current session.
+- AI cropping accepts a filtered set, a single preview or accepted images. Starting a crop sends resized inputs and any selected references to the configured vision service. Results go to Gallery for optional review. Video extraction can also save successful crops directly when enabled.
+- Quick review loads one image directory at a time. Disable directory grouping before reopening a legacy whole-folder or MCP queue. Quick review retains the existing export thresholds and handles ZIPs and handoff projects.
+
 ## 1.3.0 · Shared image review over MCP
 
 Run `FrameSift.exe --mcp` over stdio. Reconnect after updating to see all 16 tools. The 11 new tools work alongside the existing export and workspace tools.

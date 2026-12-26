@@ -1,3 +1,7 @@
+import type { LibraryFile } from '../core/library';
+import { desktop, native } from '../core/runtime';
+import { library, localOutput } from './library';
+import type { imageReview } from './image-review';
 import { icon } from '../brand/logo';
 import { computeConceptRepeats, datasetItems, exportFolder, savePNG } from '../core/exporter';
 import { exportZipSelection } from './zip-export';
@@ -53,19 +57,24 @@ function clusterRoot(parents: readonly number[], index: number): number {
   return index;
 }
 
-export function gallery(root: HTMLElement, app: App, review: (list: GalleryItem[]) => Promise<void>) {
+export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof imageReview>, crop: (files: LibraryFile[]) => void) {
   root.innerHTML = `
-    ${sectionHeading('图库', '按源视频与角色查看已保存的裁剪，或返回原始画面继续取图。')}
-    <section class="panel">
+    ${sectionHeading('图库', '选择视频或外置文件夹，直接人工终审或 AI 裁剪。')}
+    <div class="library-layout">
+    <aside id="library-side" class="panel"></aside>
+    <section id="library-panel" class="panel" hidden></section>
+    <section id="gallery-local" class="panel">
+      <div class="panel-head wrap"><strong class="truncate grow" id="gallery-location"></strong>
+        <div class="row wrap" id="gallery-places"></div>
+      </div>
       <header class="panel-head gallery-toolbar">
         <div class="row wrap">
-          <label class="field">视频范围<select id="gallery-source"><option value="">全部视频</option></select></label>
           <label class="field">角色<select id="gallery-role"><option value="">全部角色</option></select></label>
         </div>
-        <div class="row"><span id="gallery-count" class="mono muted"></span><button type="button" class="btn" id="gallery-review">送终审</button><button type="button" class="btn plum" id="gallery-folder">${app.project ? '写入数据集' : '导出到目录'}</button><button type="button" class="btn ink" id="gallery-zip">${icon('save')}${app.project ? '导出 ZIP' : '导出当前筛选 ZIP'}</button></div>
+        <div class="row wrap"><span id="gallery-count" class="mono muted"></span><button type="button" class="btn" id="gallery-crop">${icon('sparkle')}AI 裁剪</button><button type="button" class="btn plum" id="gallery-review">人工终审</button><button type="button" class="btn" id="gallery-folder">${app.project ? '写入数据集' : '导出到目录'}</button><button type="button" class="btn ink" id="gallery-zip">${icon('save')}导出 ZIP</button></div>
       </header>
-      <section class="gallery-quality" aria-labelledby="gallery-quality-title">
-        <h2 id="gallery-quality-title">数据集质量与平衡概览</h2>
+      <details class="gallery-quality">
+        <summary id="gallery-quality-title">质量概览与近重复扫描</summary>
         <div class="gallery-quality-columns">
           <div class="stack small">
             <h3>角色分布与建议重复次数</h3>
@@ -88,14 +97,15 @@ export function gallery(root: HTMLElement, app: App, review: (list: GalleryItem[
             <p id="gallery-scan-status" class="mono muted" role="status"></p>
           </div>
         </div>
-      </section>
+      </details>
       <div id="gallery-grid" class="masonry"></div>
       <footer class="panel-foot gallery-pagination" hidden>
         <button type="button" class="btn" id="gallery-more" aria-controls="gallery-grid"></button>
       </footer>
-    </section>`;
+    </section></div>`;
   const container = query(root, '#gallery-grid');
-  const source = query<HTMLSelectElement>(root, '#gallery-source');
+  const sources = library(root, app, render, review.fromFolder, review.plan, crop);
+  const ai = query<HTMLButtonElement>(root, '#gallery-crop');
   const role = query<HTMLSelectElement>(root, '#gallery-role');
   const count = query(root, '#gallery-count');
   const folder = query<HTMLButtonElement>(root, '#gallery-folder');
@@ -221,6 +231,49 @@ export function gallery(root: HTMLElement, app: App, review: (list: GalleryItem[
     }
   }
 
+  function places(): void {
+    const bar = query(root, '#gallery-places');
+    const label = query(root, '#gallery-location');
+    const base = app.project?.root;
+    const directory = app.state.directory;
+    bar.replaceChildren();
+    label.textContent = label.title = app.state.gallery.find(row => row.source.id === sources.source())?.source.name
+      ?? (sources.source() === 'images' ? '图片裁剪' : typeof base === 'string' ? base : base?.name ?? '本机图库 · 保存在应用内');
+    if (!desktop) return;
+    function open(id: string, title: string, path: string, child: string): void {
+      const action = button('gallery-open-' + id, title, 'btn');
+      action.title = child ? path + '\\' + child : path;
+      action.onclick = () => run(app, () => native<void>('workspace_open', { directory: path, child }));
+      bar.append(action);
+    }
+    if (typeof base === 'string') {
+      open('captures', '截图目录', base, 'captures');
+      open('gallery', '裁剪目录', base, 'gallery');
+    } else if (typeof directory === 'string') open('output', '打开输出目录', directory, '');
+    else {
+      const choose = button('gallery-choose', '设置输出目录', 'btn');
+      choose.onclick = () => run(app, async () => { await localOutput(app); places(); });
+      bar.append(choose);
+    }
+    const manage = button('gallery-manage', '工作区与文件', 'btn');
+    manage.onclick = () => app.go('files');
+    bar.append(manage);
+  }
+
+  function locate(item: GalleryItem, actions: HTMLElement, id: string): void {
+    const directory = app.project?.root;
+    const key = app.project?.imagePath(item.id);
+    if (typeof directory !== 'string' || !key) return;
+    const action = button(id, '定位文件', 'table-link');
+    action.onclick = () => run(app, () => native<void>('library_reveal', { directory, key }));
+    actions.append(action);
+  }
+
+  function input(item: GalleryItem): LibraryFile {
+    const path = item.source.name + '-' + clock(item.time) + '.png';
+    return { path, load: async () => ({ path, blob: item.png }) };
+  }
+
   function jump(item: GalleryItem): void {
     if (modal.open) modal.close();
     run(app, () => app.openSource(item.source, item.time));
@@ -246,7 +299,11 @@ export function gallery(root: HTMLElement, app: App, review: (list: GalleryItem[
         app.notice('已移出图库', 'ok');
       });
     };
-    actions.append(back, download, remove);
+    const one = button('preview-crop', 'AI 裁剪', 'btn');
+    one.onclick = () => { modal.close(); crop([input(item)]); };
+    if (item.source.kind !== 'image') actions.append(back);
+    actions.append(one, download, remove);
+    locate(item, actions, 'preview-reveal');
     body.replaceChildren(image, meta);
     if (item.provenance) {
       const { edited, uncertain, originalBox, finalBox } = item.provenance;
@@ -288,13 +345,15 @@ export function gallery(root: HTMLElement, app: App, review: (list: GalleryItem[
       const row = element('div', 'row wrap spaced', '');
       const tags = element('div', 'row wrap', '');
       tags.append(rolePill(item.label, item.color), duplicateBadge(item));
-      row.append(tags, element('span', 'mono muted', clock(item.time)));
+      row.append(tags, element('span', 'mono muted', item.source.kind === 'image' ? '图片' : clock(item.time)));
       const details = element('div', 'row spaced', '');
       const file = element('span', 'truncate muted', item.source.name);
       file.title = item.source.name;
       const back = button('gallery-jump-' + item.id, '跳回源帧', 'table-link');
       back.onclick = () => jump(item);
-      details.append(file, back);
+      details.append(file);
+      if (item.source.kind !== 'image') details.append(back);
+      locate(item, details, 'gallery-reveal-' + item.id);
       meta.append(row, details);
       card.append(media, meta);
       return card;
@@ -307,9 +366,10 @@ export function gallery(root: HTMLElement, app: App, review: (list: GalleryItem[
   function render(): void {
     if (!active) return;
     clearGallery();
-    const sources = new Map(app.state.gallery.map(item => [item.source.id, item.source.name]));
-    selectOptions(source, [['', '全部视频'], ...sources]);
-    const sourceItems = app.state.gallery.filter(item => !source.value || item.source.id === source.value);
+    if (!sources.refresh()) { scanning = null; return; }
+    places();
+    const id = sources.source();
+    const sourceItems = app.state.gallery.filter(item => !id || (id === 'images' ? item.source.kind === 'image' : item.source.id === id));
     const roles = new Map(sourceItems.map(item => [roleKey(item), item.label]));
     selectOptions(role, [['', '全部角色'], ...roles]);
     const next = datasetItems(sourceItems.filter(item => !role.value || roleKey(item) === role.value), 0)
@@ -323,14 +383,14 @@ export function gallery(root: HTMLElement, app: App, review: (list: GalleryItem[
     const duplicateIds = duplicates?.ids;
     items = duplicateOnly.checked && duplicateIds ? scope.filter(item => duplicateIds.has(item.id)) : scope;
     count.textContent = `${items.length} 张`;
-    sendReview.disabled = folder.disabled = zip.disabled = exporting || !items.length;
+    ai.disabled = sendReview.disabled = folder.disabled = zip.disabled = exporting || !items.length;
     renderQuality();
     renderScanControls();
     if (items.length) appendPage();
     else container.append(element('div', 'empty-state', app.state.gallery.length ? '当前筛选无图片。' : '手动保存的裁剪和接收后存入图库的候选会显示在这里。'));
   }
 
-  source.onchange = render;
+  ai.onclick = () => crop(items.map(input));
   role.onchange = render;
   duplicateOnly.onchange = render;
   scanButton.onclick = () => run(app, scanDuplicates);
@@ -340,15 +400,18 @@ export function gallery(root: HTMLElement, app: App, review: (list: GalleryItem[
       if (exporting || !items.length) return;
       const exported = items;
       exporting = true;
-      sendReview.disabled = folder.disabled = zip.disabled = true;
+      ai.disabled = sendReview.disabled = folder.disabled = zip.disabled = true;
       try { await send(exported); }
-      finally { exporting = false; sendReview.disabled = folder.disabled = zip.disabled = !items.length; }
+      finally { exporting = false; ai.disabled = sendReview.disabled = folder.disabled = zip.disabled = !items.length; }
     });
   }
-  sendReview.onclick = () => exportSelection(review);
+  sendReview.onclick = () => exportSelection(review.fromGallery);
   zip.onclick = () => exportSelection(list => exportZipSelection(app, list));
   folder.onclick = () => exportSelection(async list => {
-    await exportFolder(await app.output('dataset'), list, app.project);
+    const destination = await localOutput(app);
+    if (desktop && !destination) return;
+    await exportFolder(destination, list, app.project);
+    places();
     app.notice(`已导出 ${list.length} 张图库图像 · ${app.project ? '数据集目录' : '本地目录'}`, 'ok');
   });
   modal.onclose = () => {
@@ -357,6 +420,6 @@ export function gallery(root: HTMLElement, app: App, review: (list: GalleryItem[
     body.replaceChildren();
   };
 
-  return { busy: () => exporting, refresh: render, show: () => { active = true; render(); },
-    hide: () => { active = false; scanning = null; clearGallery(); } };
+  return { local: () => { role.value = ''; duplicateOnly.checked = false; sources.local(); }, busy: () => exporting, refresh: render, show: () => { active = true; render(); },
+    hide: () => { sources.hide(); active = false; scanning = null; clearGallery(); } };
 }

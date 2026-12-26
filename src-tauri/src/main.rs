@@ -10,6 +10,8 @@ mod review_state;
 mod review_inputs;
 mod review_actions;
 mod workspace;
+mod library;
+mod plan;
 
 use tauri::{Manager, RunEvent};
 
@@ -51,6 +53,11 @@ fn main() {
             workspace::workspace_read,
             workspace::workspace_write,
             workspace::workspace_open,
+            plan::plan_list,
+            plan::plan_export,
+            library::library_list,
+            library::library_read,
+            library::library_reveal,
         ])
         .build(tauri::generate_context!())
         .expect("FrameSift could not start the desktop application")

@@ -156,7 +156,7 @@ export async function captureCrop(video: HTMLVideoElement, playback: Playback, t
   return nativeCrop(await cropSourceFrameWithProvenance(cropPlayback(video, playback), time, rect), playback);
 }
 
-function itemFromCrop({ png, rect: { width, height }, provenance }: CapturedCrop, source: Source, time: number,
+export function itemFromCrop({ png, rect: { width, height }, provenance }: CapturedCrop, source: Source, time: number,
   role: Role | null, label: string, caption: string, detectedBox: Box | undefined): GalleryItem {
   return { id: crypto.randomUUID(), source, time, png, width, height,
     label, roleId: role?.id ?? null, color: role?.color ?? '#737373', trigger: role?.trigger ?? '', caption,

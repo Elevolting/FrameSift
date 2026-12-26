@@ -1,26 +1,32 @@
-import { collect, exportImages, fileInputs, galleryInputs, target } from '../core/image-review';
-import type { Decisions, Group, InputImage, Mark, Picture } from '../core/image-review';
+import type { LibraryFile } from '../core/library';
+import { planManager, exportPlan } from './review-plan';
+import type { Session } from './review-plan';
+import { batches, moving, cropPNG, exportImages, fileInputs, galleryInputs, target } from '../core/image-review';
+import type { Decisions, Group, Batch, ReviewInput, Mark, Picture } from '../core/image-review';
 import { clamp, dragRect } from '../core/crop-math';
 import type { GalleryItem, Point, Rect } from '../core/types';
 import { projectName } from '../core/exporter';
-import { desktop, native } from '../core/runtime';
+import { chooseDesktopDirectory, desktop, native } from '../core/runtime';
 import { button, confirmAction, query, run, sectionHeading } from './common';
 import type { App } from './common';
 
-export function imageReview(root: HTMLElement, app: App) {
+export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFile[]) => void) {
   root.innerHTML = `
-    ${sectionHeading('图集终审', '拖动框选，单击清框。通过或拒绝后自动前进，重新打开同批图片可续审。')}
+    ${sectionHeading('人工终审', '直接打开外部训练集，或从图库送审。A 通过，D 拒绝，拖动裁剪，单击清框。')}
     <div class="proof-grid">
       <section class="panel">
         <header class="panel-head">
           <strong class="truncate" id="proof-name">等待导入</strong>
+          <button class="table-link" id="proof-locate" hidden>定位文件</button>
           <span class="mono" id="proof-position"></span>
         </header>
         <div id="proof-stage">
           <div id="proof-empty" class="stack small">
             <h2>选择一组图片</h2>
-            <p>可直接选择交接项目的根目录，也可从图库筛选后送审。</p>
+            <p>无需视频或 AI 配置。重新打开同一组图片可续审。</p>
             <p class="mono">JPG · PNG · WebP · GIF · AVIF · BMP · ZIP</p>
+            <div class="row wrap proof-entry"><button class="btn plum" id="proof-start">${desktop ? '新建终审计划' : '打开训练集文件夹'}</button>
+              <button class="btn" id="proof-library">从图库选择</button></div>
           </div>
           <div id="proof-frame" hidden>
             <img id="proof-image" alt="当前审核图" draggable="false">
@@ -36,21 +42,24 @@ export function imageReview(root: HTMLElement, app: App) {
       <aside class="panel">
         <header class="panel-head"><h2>审核队列</h2><span class="mono muted" id="proof-state"></span></header>
         <div class="panel-body stack">
-          <div class="row">
+          <button class="btn plum wide" id="proof-plan" ${desktop ? '' : 'hidden'}>新建 / 继续工作计划</button>
+          <div class="row" id="proof-quick">
             <button class="btn flex" id="proof-open">图片 / ZIP</button>
-            <button class="btn flex" id="proof-folder">打开文件夹</button>
+            <button class="btn flex" id="proof-folder">快速打开目录</button>
           </div>
+          <label class="check"><input type="checkbox" id="proof-split" checked>按图片所在目录分组</label>
           <button id="proof-cancel" class="btn" hidden>取消导入</button>
-          <input type="file" id="proof-files" multiple accept=".jpg,.jpeg,.png,.webp,.gif,.bmp,.avif,.zip" hidden>
+          <input type="file" id="proof-files" multiple accept=".jpg,.jpeg,.png,.webp,.gif,.bmp,.avif,.zip,.txt" hidden>
           <input type="file" id="proof-directory" webkitdirectory multiple hidden>
           <div class="row">
-            <label class="field grow">分组<select id="proof-group"></select></label>
+            <label class="field grow"><span id="proof-group-label">分组</span><select id="proof-group"></select></label>
             <button id="proof-sync" class="btn" title="读取当前工作区的最新审核判定，清空本次撤销历史" ${desktop && app.project ? '' : 'hidden'}>同步进度</button>
           </div>
           <div class="stack small">
             <div id="proof-counts" class="row spaced"></div>
             <progress id="proof-progress" aria-label="已审进度" max="1" value="0"></progress>
             <p id="proof-info" class="muted" role="status"></p>
+            <details id="proof-caption" hidden><summary>配对 TXT · 随图导出</summary><p id="proof-text"></p></details>
           </div>
           <div class="row wrap">
             <button class="btn" id="proof-pending">回到待审</button>
@@ -59,10 +68,15 @@ export function imageReview(root: HTMLElement, app: App) {
             <button class="btn" id="proof-reset">重置本组</button>
           </div>
           <div class="section-divider"></div>
-          <label class="field">导出标签<input id="proof-tag" maxlength="120" value="my_set" spellcheck="false"></label>
+          <label class="field"><span id="proof-label">导出标签</span><input id="proof-tag" maxlength="120" value="my_set" spellcheck="false"></label>
+          <div class="row" id="proof-destination" hidden>
+            <label class="field grow"><input id="proof-parent" placeholder="保存位置" aria-label="导出父目录"></label>
+            <button class="btn" id="proof-choose">选择位置</button>
+          </div>
           <div class="stack small">
             <p class="mono muted" id="proof-path"></p>
             <button class="btn ink wide" id="proof-export">E　导出通过项</button>
+            <button class="btn wide" id="proof-crop">用 AI 裁剪通过项</button>
           </div>
         </div>
       </aside>
@@ -77,7 +91,12 @@ export function imageReview(root: HTMLElement, app: App) {
   const progress = query<HTMLProgressElement>(root, '#proof-progress');
   const files = query<HTMLInputElement>(root, '#proof-files');
   const directory = query<HTMLInputElement>(root, '#proof-directory');
-  let sets: Group[] = [];
+  const parent = query<HTMLInputElement>(root, '#proof-parent');
+  let session: Session | null = null;
+  let animated = false;
+  let sets: Batch[] = [];
+  let activeIndex = 0;
+  let request = 0;
   let group: Group | undefined;
   let marks: Decisions = {};
   let list: Picture[] = [];
@@ -121,13 +140,24 @@ export function imageReview(root: HTMLElement, app: App) {
     query(root, '#proof-name').textContent = item
       ? [item.tier, mark?.decision ?? '待审', item.path.split('/').at(-1)].join('  ·  ') : '等待导入';
     const result = !desktop ? tag.value + '.zip' : yes < target ? 'request/' + tag.value + '/' : 'arch/' + tag.value + '.zip';
-    query(root, '#proof-path').textContent = result + ' · ' + (projectName(app.project) ?? tag.value) + '_0001…';
+    query(root, '#proof-name').title = item?.path ?? '';
+    control('locate').hidden = !session || !item;
+    query(root, '#proof-group-label').textContent = session ? '当前计划' : '分组';
+    control('split').parentElement!.hidden = !!session;
+    query(root, '#proof-label').textContent = session ? '导出文件夹名称' : '导出标签';
+    query(root, '#proof-destination').hidden = !session;
+    query(root, '#proof-path').textContent = session
+      ? (parent.value.trim() || '选择保存位置') + '\\' + tag.value.trim() + ' · ' + yes + ' 张'
+      : result + ' · ' + (projectName(app.project) ?? tag.value) + '_0001…';
+    control('export').textContent = session ? 'E　导出为一个文件夹' : 'E　导出通过项';
+    control('plan').disabled = control('choose').disabled = parent.disabled = busy;
     info.textContent = broken ? '这张图片无法解码，可拒绝或切换下一张。' : !item ? '按组去重，原始文件保留在原处。' :
       !next ? '本组已审完，可回看改判或导出。' :
       next.tier === '备选' && yes >= target ? '已达 40 张，可直接导出或继续审备选。' :
-      item.animated ? '动图整张保留。' : ready ? img.naturalWidth + ' × ' + img.naturalHeight + ' px · ' +
+      animated ? '动图整张保留。' : ready ? img.naturalWidth + ' × ' + img.naturalHeight + ' px · ' +
         (mark?.crop ? '已框选' : '保留整图') : '正在读取…';
     groups.disabled = busy || !sets.length;
+    control('split').disabled = busy;
     control('sync').disabled = busy || !group;
     tag.disabled = busy;
     for (const name of ['open', 'folder']) control(name).disabled = busy;
@@ -138,7 +168,8 @@ export function imageReview(root: HTMLElement, app: App) {
     control('reset').disabled = busy || !Object.keys(marks).length;
     control('prev').disabled = busy || index === 0;
     control('next').disabled = busy || index + 1 >= list.length;
-    control('export').disabled = busy || !yes;
+    control('crop').disabled = control('export').disabled = busy || !yes;
+    control('start').disabled = control('library').disabled = busy;
     control('pending').disabled = busy || !total;
     control('again').disabled = busy || !no;
     control('pending').textContent = revisit ? '全部图片' : next?.tier === '备选' ? '继续备选' : '回到待审';
@@ -146,31 +177,49 @@ export function imageReview(root: HTMLElement, app: App) {
   }
 
   function show(i: number): void {
+    const token = ++request;
     index = i;
     drag = null;
     ready = false;
+    animated = false;
     broken = false;
     frame.hidden = true;
     const item = current();
+    img.removeAttribute('src');
     if (url) URL.revokeObjectURL(url);
     url = null;
     render();
     if (!item) return;
     query(root, '#proof-empty').hidden = true;
-    url = URL.createObjectURL(item.blob);
-    img.onload = () => {
-      ready = true;
-      frame.style.setProperty('--aspect', String(img.naturalWidth / img.naturalHeight));
-      frame.hidden = false;
-      frame.classList.toggle('animated', item.animated);
-      render();
-    };
-    img.onerror = () => {
-      broken = true;
-      render();
-      app.notice('无法解码图片：' + item.path, 'error');
-    };
-    img.src = url;
+    query(root, '#proof-caption').hidden = !item.caption && !item.readCaption;
+    const text = query(root, '#proof-text');
+    text.textContent = '';
+    if (item.caption || item.readCaption) run(app, async () => {
+      const value = await (item.caption ?? await item.readCaption!()).text();
+      if (request === token) text.textContent = value;
+    });
+    run(app, async () => {
+      try {
+        const blob = await item.read();
+        const motion = item.animated || moving(item.path, await blob.slice(0, 4096).arrayBuffer());
+        if (request !== token) return;
+        url = URL.createObjectURL(blob);
+        img.src = url;
+        await img.decode();
+        if (request !== token) return;
+        animated = motion;
+        ready = true;
+        frame.style.setProperty('--aspect', String(img.naturalWidth / img.naturalHeight));
+        frame.hidden = false;
+        frame.classList.toggle('animated', animated);
+        render();
+      } catch (error) {
+        if (request !== token) return;
+        broken = true;
+        render();
+        throw new Error('读取图片失败 ' + item.path + ' · ' + String(error), { cause: error });
+      }
+    });
   }
 
   function home(): void {
@@ -180,8 +229,10 @@ export function imageReview(root: HTMLElement, app: App) {
     show(Math.max(0, list.findIndex(pending)));
   }
 
-  async function switchGroup(next: Group): Promise<void> {
+  async function switchGroup(next: Group, plan: Session | null): Promise<void> {
     const saved = await app.storage.imageReview(next);
+    session = plan;
+    parent.value = session ? localStorage.getItem('framesift.output.' + session.plan.id) ?? '' : '';
     group = next;
     marks = saved.marks;
     tag.value = saved.label;
@@ -197,25 +248,32 @@ export function imageReview(root: HTMLElement, app: App) {
     finally { busy = false; render(); }
   }
 
-  function load(inputs: InputImage[], label: string): Promise<void> {
+  function load(inputs: ReviewInput[], label: string, requested: number): Promise<void> {
     return perform(async () => {
       info.textContent = '正在读取图片并去重…';
       const controller = new AbortController();
       loading = controller;
       control('cancel').hidden = false;
       try {
-        const collected = await collect(inputs, label, controller.signal, (i, total, unique) => {
-          info.textContent = '正在读取 ' + i + ' / ' + total + ' 个文件 · 去重后 ' + unique + ' 张';
-        });
+        const report = (i: number, total: number, unique: number) => {
+          info.textContent = `正在读取 ${i} / ${total} 个文件 · 去重后 ${unique} 张`;
+        };
+        const split = label === 'my_set' && query<HTMLInputElement>(root, '#proof-split').checked;
+        const next = requested < 0 ? await batches(inputs, split ? 'folders' : label, controller.signal, report) : sets;
+        const position = Math.max(0, requested);
+        const selected = await next[position]!.read(controller.signal, report);
         controller.signal.throwIfAborted();
         control('cancel').hidden = true;
-        await switchGroup(collected[0]!);
-        sets = collected;
-        groups.replaceChildren(...sets.map((g, i) => new Option(g.name + ' · ' + g.images.length + ' 张', String(i))));
+        await switchGroup(selected, null);
+        sets = next;
+        activeIndex = position;
+        groups.replaceChildren(...sets.map((g, i) => new Option(g.name + ' · ' + g.count + ' 项', String(i))));
+        groups.title = selected.name;
       } catch (error) {
         if (error !== controller.signal.reason) throw error;
         app.notice('已取消导入，原队列保留。', 'info');
       } finally {
+        groups.selectedIndex = activeIndex;
         loading = null;
         control('cancel').hidden = true;
       }
@@ -224,22 +282,60 @@ export function imageReview(root: HTMLElement, app: App) {
 
   async function fromGallery(items: GalleryItem[]): Promise<void> {
     app.go('review');
-    await load(galleryInputs(items), 'gallery');
+    await load(galleryInputs(items), 'gallery', -1);
   }
 
+  async function fromFolder(files: LibraryFile[]): Promise<void> {
+    app.go('review');
+    const inputs = files.map(file => {
+      if (!file.folder) throw new Error('外置图片缺少来源文件夹');
+      return { path: file.folder + '/' + file.path, folder: file.folder, load: file.load };
+    });
+    await load(inputs, 'my_set', -1);
+  }
+
+  const plan = planManager(app, next => perform(async () => {
+    await switchGroup(next.group, next);
+    sets = [];
+    activeIndex = 0;
+    groups.replaceChildren(new Option(next.plan.name + ' · ' + next.group.images.length + ' 张', '0'));
+    groups.title = next.plan.directories.join('\n');
+    app.go('review');
+  }));
+  control('plan').onclick = () => plan([]);
+  parent.oninput = render;
+  control('locate').onclick = () => {
+    const item = current();
+    const file = item && session?.entries.get(item.id);
+    if (file) run(app, () => native<void>('library_reveal', { directory: file.directory, key: file.key }));
+  };
+  control('choose').onclick = () => run(app, async () => {
+    const path = await chooseDesktopDirectory('选择导出父目录');
+    if (path) { parent.value = path; render(); }
+  });
+  control('start').onclick = () => desktop ? plan([]) : control('folder').click();
+  control('library').onclick = () => app.go('gallery');
+  control('crop').onclick = () => {
+    const decisions = marks;
+    crop(approved().map(item => ({ path: item.path.split('/').at(-1)!, load: async () => {
+      const rect = decisions[item.id]?.crop;
+      const blob = await item.read();
+      return { path: item.path, blob: rect ? await cropPNG(blob, rect) : blob };
+    } })));
+  };
   control('sync').onclick = () => {
     const active = group;
-    if (active) run(app, () => perform(() => switchGroup(active)));
+    if (active) run(app, () => perform(() => switchGroup(active, session)));
   };
   groups.onchange = () => {
     groups.blur();
-    run(app, () => perform(() => switchGroup(sets[groups.selectedIndex]!)));
+    run(app, () => load([], 'my_set', groups.selectedIndex));
   };
   for (const [name, picker] of [['open', files], ['folder', directory]] as const) {
     control(name).onclick = () => { picker.value = ''; picker.click(); };
     picker.onchange = () => {
       const selected = [...picker.files ?? []];
-      if (selected.length) run(app, () => load(fileInputs(selected), 'my_set'));
+      if (selected.length) run(app, () => load(fileInputs(selected), 'my_set', -1));
     };
   }
   control('cancel').onclick = () => loading?.abort();
@@ -301,7 +397,7 @@ export function imageReview(root: HTMLElement, app: App) {
       y: clamp(Math.round((event.clientY - rect.top) / rect.height * img.naturalHeight), 0, img.naturalHeight) };
   }
   frame.onpointerdown = event => {
-    if (busy || !ready || event.button !== 0 || !event.isPrimary || current()?.animated) return;
+    if (busy || !ready || event.button !== 0 || !event.isPrimary || animated) return;
     event.preventDefault();
     frame.setPointerCapture(event.pointerId);
     drag = { id: event.pointerId, start: point(event) };
@@ -338,13 +434,20 @@ export function imageReview(root: HTMLElement, app: App) {
     if (group) await app.storage.checkReview(group);
     const passed = approved();
     info.textContent = '正在导出通过项…';
-    const path = await exportImages(tag.value, passed, marks, projectName(app.project));
+    if (session && !parent.value.trim()) {
+      const chosen = await chooseDesktopDirectory('选择导出父目录');
+      if (!chosen) return;
+      parent.value = chosen;
+    }
+    const path = session ? await exportPlan(session, passed, marks, tag.value, parent.value.trim())
+      : await exportImages(tag.value, passed, marks, projectName(app.project));
+    if (session) localStorage.setItem('framesift.output.' + session.plan.id, parent.value.trim());
     if (!path) return app.notice('已取消终审导出', 'info');
     if (!desktop) return app.notice('已请求下载 ' + path, 'ok');
     const open = button('proof-reveal', '打开所在文件夹', 'btn');
-    const directory = passed.length >= target ? path.slice(0, path.lastIndexOf('\\')) : path;
+    const directory = !session && passed.length >= target ? path.slice(0, path.lastIndexOf('\\')) : path;
     open.onclick = () => run(app, () => native<void>('workspace_open', { directory, child: '' }));
-    app.notice('已导出 ' + passed.length + ' 张图片及标签文本\n' + path, 'ok', open);
+    app.notice('已导出 ' + passed.length + ' 张图片及可用的配对文本\n' + path, 'ok', open);
   }));
 
   function shortcut(code: string): boolean {
@@ -356,5 +459,5 @@ export function imageReview(root: HTMLElement, app: App) {
     return true;
   }
   render();
-  return { fromGallery, shortcut, busy: () => busy };
+  return { plan, fromGallery, fromFolder, shortcut, busy: () => busy };
 }

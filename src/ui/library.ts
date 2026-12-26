@@ -1,0 +1,289 @@
+import { imageBlob, resizeImage } from '../core/video';
+import { icon } from '../brand/logo';
+import { browserLibrary, desktopLibrary, folders, remember } from '../core/library';
+import type { Library, LibraryFile } from '../core/library';
+import { chooseDesktopDirectory, desktop, native, saveDesktopDirectory } from '../core/runtime';
+import { blobImage, button, clearURLs, createDialog, element, query, run } from './common';
+import type { Directory } from '../core/types';
+import type { App } from './common';
+
+export function library(root: HTMLElement, app: App, refresh: () => void,
+  review: (files: LibraryFile[]) => Promise<void>, plan: (paths: string[]) => void, crop: (files: LibraryFile[]) => void) {
+  const sidebar = query(root, '#library-side');
+  const local = query(root, '#gallery-local');
+  const panel = query(root, '#library-panel');
+  sidebar.innerHTML = `
+    <header class="panel-head"><h2>图库来源</h2><button class="btn" id="library-add">${icon('folder')}添加文件夹</button></header>
+    <input id="library-picker" type="file" webkitdirectory multiple hidden>
+    <div class="library-body">
+      <label class="field"><input type="search" id="library-find" placeholder="搜索来源或文件夹" aria-label="搜索来源或文件夹"></label>
+      <div id="library-list"></div>
+    </div>`;
+  panel.innerHTML = `
+    <header class="panel-head wrap">
+      <strong class="truncate grow" id="library-path"></strong>
+      <div class="row wrap">
+        <button class="btn" id="library-plan" ${desktop ? '' : 'hidden'} title="加入当前目录和所有子目录中的图片">新建终审计划</button>
+        <button class="btn" id="library-open">打开目录</button>
+        <button class="btn" id="library-reload">刷新</button>
+        <button class="btn" id="library-forget" title="只移除图库中的入口，保留原文件">移除入口</button>
+      </div>
+    </header>
+    <div class="panel-head wrap">
+      <label class="field grow"><input type="search" id="library-filter" placeholder="按文件名或子目录筛选" aria-label="按文件名或子目录筛选"></label>
+      <div class="row wrap">
+        <span class="mono muted" id="library-total"></span>
+        <button class="btn" id="library-crop">${icon('sparkle')}AI 裁剪</button>
+        <button class="btn plum" id="library-review">快速终审</button>
+      </div>
+    </div>
+    <div class="masonry" id="library-grid"></div>
+    <footer class="panel-foot gallery-pagination"><button class="btn" id="library-more">加载更多</button></footer>`;
+  const field = <T extends HTMLElement>(id: string) => query<T>(root, '#library-' + id);
+  const list = field('list');
+  const find = field<HTMLInputElement>('find');
+  const filter = field<HTMLInputElement>('filter');
+  const grid = field('grid');
+  const more = field('more');
+  const picker = field<HTMLInputElement>('picker');
+  const proof = field<HTMLButtonElement>('review');
+  const ai = field<HTMLButtonElement>('crop');
+  const modal = createDialog('library-preview', '图片预览');
+  const body = element('div', 'panel-body stack', '');
+  modal.append(body);
+  const urls: string[] = [];
+  const previewURLs: string[] = [];
+  const browser = new Map<string, Library>();
+  const localLabel = app.project ? '工作区图库' : '本机图库';
+  let paths = desktop ? folders() : [];
+  let current = '';
+  let subfolder = '';
+  let source = '';
+  let selected: Library | null = null;
+  let files: LibraryFile[] = [];
+  let generation = 0;
+  let shown = 0;
+  let active = false;
+
+  function showLocal(id: string): void {
+    generation++;
+    current = '';
+    subfolder = '';
+    selected = null;
+    source = id;
+    clear();
+    refresh();
+  }
+
+  function renderList(): void {
+    local.hidden = !!current;
+    panel.hidden = !current;
+    const keyword = find.value.trim().toLowerCase();
+    list.replaceChildren();
+    function entry(id: string, label: string, count: string, chosen: boolean, select: () => void): void {
+      const action = button('library-' + id, '', 'source-entry');
+      action.title = label;
+      action.setAttribute('aria-pressed', String(chosen));
+      action.append(element('span', 'source-name', label), element('span', 'mono muted', count));
+      action.onclick = () => { select(); window.scrollTo(0, 0); };
+      list.append(action);
+    }
+    entry('home', localLabel, String(app.state.gallery.length), !current && !source, () => showLocal(''));
+    list.append(element('h3', '', '外置文件夹'));
+    paths.forEach((path, i) => {
+      if (path.toLowerCase().includes(keyword)) entry('folder-' + i, path, '›', current === path && !subfolder, () => run(app, () => open(path)));
+      if (path !== current || !selected) return;
+      const groups = new Map<string, number>();
+      for (const file of selected.files) {
+        const part = file.path.split('/');
+        for (let depth = 1; depth < part.length; depth++) {
+          const key = part.slice(0, depth).join('/');
+          groups.set(key, (groups.get(key) ?? 0) + 1);
+        }
+      }
+      [...groups].forEach(([name, n], j) => {
+        if (!name.toLowerCase().includes(keyword)) return;
+        const parts = name.split('/');
+        const parent = parts.slice(0, -1).join('/');
+        if (parent && !keyword && subfolder !== parent && !subfolder.startsWith(parent + '/')) return;
+        entry('child-' + j, name, String(n), name === subfolder, () => {
+          subfolder = name;
+          filter.value = '';
+          renderList();
+          renderFiles();
+        });
+        const node = list.lastElementChild as HTMLElement;
+        node.style.paddingLeft = Math.min(60, 8 + parts.length * 14) + 'px';
+        if (!keyword) query(node, '.source-name').textContent = parts.at(-1)!;
+      });
+    });
+    if (!paths.length) list.append(element('p', 'muted', desktop ? '只读取原图，不移动文件。' : '仅在本次打开期间可用。'));
+    const sources = new Map<string, { name: string; count: number }>();
+    for (const { source: item } of app.state.gallery) {
+      const name = item.kind === 'image' ? '图片裁剪' : item.name;
+      const id = item.kind === 'image' ? 'images' : item.id;
+      sources.set(id, { name, count: (sources.get(id)?.count ?? 0) + 1 });
+    }
+    list.append(element('h3', '', '视频与图片'));
+    [...sources].sort((a, b) => a[1].name.localeCompare(b[1].name, 'zh-CN', { numeric: true })).forEach(([id, item], i) => {
+      if (item.name.toLowerCase().includes(keyword)) entry('source-' + i, item.name, String(item.count), !current && source === id, () => showLocal(id));
+    });
+  }
+
+  function clear(): void {
+    clearURLs(urls);
+    grid.replaceChildren();
+    shown = 0;
+    files = [];
+  }
+
+  function reveal(file: LibraryFile, id: string): HTMLButtonElement {
+    const action = button(id, '定位文件', 'table-link');
+    action.hidden = !desktop;
+    action.onclick = () => run(app, () => native<void>('library_reveal', { directory: current, key: file.path }));
+    return action;
+  }
+
+  async function append(): Promise<void> {
+    const token = generation;
+    const page = files.slice(shown, shown + 48);
+    more.parentElement!.hidden = true;
+    for (const file of page) {
+      const i = shown++;
+      const card = element('article', 'gallery-card', '');
+      const media = button('library-image-' + i, '', 'gallery-image-button');
+      const meta = element('div', 'gallery-meta row spaced', '');
+      const name = element('span', 'truncate muted', file.path);
+      name.title = file.path;
+      meta.append(name, reveal(file, 'library-reveal-' + i));
+      card.append(media, meta);
+      grid.append(card);
+      try {
+        const item = await file.load();
+        if (token !== generation) return;
+        const thumb = await imageBlob(await resizeImage(item.blob, 520), 'image/png');
+        if (token !== generation) return;
+        const img = blobImage(thumb, file.path, '', urls);
+        img.loading = 'lazy';
+        img.onerror = () => { media.textContent = '无法解码 · ' + file.path; };
+        media.append(img);
+        media.onclick = () => run(app, async () => {
+          const original = await file.load();
+          if (token !== generation || modal.open) return;
+          const actions = element('div', 'row wrap', '');
+          const one = button('library-one-crop', 'AI 裁剪', 'btn');
+          one.onclick = () => { modal.close(); crop([file]); };
+          actions.append(one, reveal(file, 'library-one-reveal'));
+          body.replaceChildren(blobImage(original.blob, file.path, 'preview-large', previewURLs), element('p', 'muted', file.path), actions);
+          modal.showModal();
+        });
+      } catch (error) {
+        if (token !== generation) return;
+        media.textContent = String(error);
+      }
+    }
+    more.parentElement!.hidden = shown >= files.length;
+  }
+
+  function renderFiles(): void {
+    generation++;
+    clear();
+    const keyword = filter.value.trim().toLowerCase();
+    const path = subfolder ? current + (desktop ? '\\' : '/') + subfolder : current;
+    field('path').textContent = field('path').title = path;
+    field<HTMLButtonElement>('plan').disabled = !!keyword;
+    files = selected?.files.filter(file => (!subfolder || file.path.startsWith(subfolder + '/')) && file.path.toLowerCase().includes(keyword)) ?? [];
+    field('total').textContent = files.length + ' 张';
+    proof.disabled = ai.disabled = !files.length;
+    if (!files.length) grid.append(element('p', 'empty-state', '未找到匹配图片。ZIP 和交接项目请在「人工终审」打开。'));
+    run(app, append);
+  }
+
+  async function open(path: string): Promise<void> {
+    const token = ++generation;
+    current = path;
+    subfolder = '';
+    source = '';
+    selected = null;
+    filter.value = '';
+    clear();
+    renderList();
+    field('path').textContent = field('path').title = path;
+    field<HTMLButtonElement>('plan').disabled = proof.disabled = ai.disabled = true;
+    more.parentElement!.hidden = true;
+    field('total').textContent = '读取中…';
+    try {
+      const result = desktop ? await desktopLibrary(path) : browser.get(path);
+      if (token !== generation) return;
+      if (!result) throw new Error('请重新选择文件夹');
+      selected = result;
+      renderList();
+      renderFiles();
+    } catch (error) {
+      if (token !== generation) return;
+      field('total').textContent = '目录不可用';
+      grid.replaceChildren(element('p', 'empty-state', String(error)));
+    }
+  }
+
+  async function add(path: string): Promise<void> {
+    paths = [path, ...paths.filter(p => p.toLowerCase() !== path.toLowerCase())];
+    if (desktop) remember(paths);
+    await open(path);
+  }
+
+  field('add').onclick = () => {
+    if (!desktop) { picker.value = ''; picker.click(); return; }
+    run(app, async () => {
+      const path = await chooseDesktopDirectory('添加外置图片文件夹（只读）');
+      if (path) await add(path);
+    });
+  };
+  picker.onchange = () => {
+    if (!picker.files?.length) return;
+    const result = browserLibrary([...picker.files]);
+    browser.set(result.directory, result);
+    run(app, () => add(result.directory));
+  };
+  modal.onclose = () => { clearURLs(previewURLs); body.replaceChildren(); };
+  find.oninput = renderList;
+  filter.oninput = () => { if (selected) renderFiles(); };
+  more.onclick = () => run(app, append);
+  proof.onclick = () => run(app, () => review(files));
+  ai.onclick = () => crop(files);
+  field('open').hidden = field('reload').hidden = !desktop;
+  field('plan').onclick = () => plan([subfolder ? current + '\\' + subfolder.replaceAll('/', '\\') : current]);
+  field('open').onclick = () => run(app, () => native<void>('workspace_open', { directory: subfolder ? current + '\\' + subfolder : current, child: '' }));
+  field('reload').onclick = () => run(app, () => open(current));
+  field('forget').onclick = () => {
+    paths = paths.filter(path => path !== current);
+    if (desktop) remember(paths);
+    browser.delete(current);
+    showLocal('');
+  };
+  return {
+    source: () => source,
+    local: () => showLocal(''),
+    refresh() {
+      if (source && !app.state.gallery.some(item => (item.source.kind === 'image' ? 'images' : item.source.id) === source)) source = '';
+      renderList();
+      if (!active && current) {
+        if (selected) renderFiles();
+        else run(app, () => open(current));
+      }
+      active = true;
+      return !current;
+    },
+    hide() { active = false; generation++; clear(); },
+  };
+}
+
+export async function localOutput(app: App): Promise<string | Directory | null> {
+  if (desktop && !app.project && !app.state.directory) {
+    const directory = await chooseDesktopDirectory('选择数据集输出目录');
+    if (!directory) return null;
+    saveDesktopDirectory(directory);
+    app.state.directory = directory;
+  }
+  return app.output('dataset');
+}

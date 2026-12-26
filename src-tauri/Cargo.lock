@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "framesift"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -910,6 +910,7 @@ dependencies = [
  "tokio",
  "uuid",
  "walkdir",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

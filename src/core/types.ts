@@ -56,6 +56,7 @@ export interface VisionResult {
 }
 
 export interface Source extends Size {
+  kind?: 'image';
   id: string;
   name: string;
   duration: number;
