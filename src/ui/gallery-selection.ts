@@ -1,3 +1,6 @@
+import type { Asset } from './gallery-meta';
+import type { Desk } from './gallery-desk';
+import { undoGallery } from './gallery-actions';
 import { galleryMarquee } from './gallery-marquee';
 import { button, createDialog, element, run } from './common';
 import type { App } from './common';
@@ -20,7 +23,7 @@ export function confirmRemoval(title: string, warning: string, names: readonly s
   });
 }
 
-export function gallerySelection<T>(app: App, prefix: string, grid: HTMLElement, label: string,
+export function gallerySelection<T extends Asset>(desk: Desk, app: App, prefix: string, grid: HTMLElement, label: string,
   remove: (items: readonly T[]) => Promise<void>, selectionChanged: (count: number) => void) {
   const bar = element('div', 'row wrap batch-bar', '');
   bar.id = prefix + '-selection';
@@ -36,6 +39,7 @@ export function gallerySelection<T>(app: App, prefix: string, grid: HTMLElement,
   bar.append(count, loaded, all, clear, hint, drop);
   grid.before(bar);
   let selected = new Set<number>();
+  let previous = new Set<number>();
   const boxes = new Map<number, HTMLInputElement>();
   let scope: readonly T[] = [];
   let anchor = -1;
@@ -58,10 +62,12 @@ export function gallerySelection<T>(app: App, prefix: string, grid: HTMLElement,
   }, (index, range) => setRange(index, range, !selected.has(index)));
 
   function refresh(): void {
+    desk.sync(scope,previous,selected);
+    previous = new Set(selected);
     bar.hidden = !scope.length;
     selectionChanged(selected.size);
-    hint.textContent = selected.size ? 'Ctrl 加减选 · Delete 删除' : '拖动框选 · Shift 连选 · Ctrl+A 全选';
-    count.textContent = `已选 ${selected.size} / ${scope.length} 张`;
+    hint.textContent = '';
+    count.textContent = `当前已选 ${selected.size} / ${scope.length} 张`;
     all.textContent = `全选当前筛选（${scope.length}）`;
     loaded.hidden = boxes.size === scope.length;
     loaded.disabled = busy || !boxes.size;
@@ -77,7 +83,9 @@ export function gallerySelection<T>(app: App, prefix: string, grid: HTMLElement,
   function reset(items: readonly T[]): void {
     marquee.reset();
     scope = items;
-    selected.clear();
+    selected = new Set<number>();
+    scope.forEach((a,i)=>{ if (desk.has(a)) selected.add(i); });
+    previous = new Set(selected);
     boxes.clear();
     anchor = -1;
     refresh();
@@ -121,17 +129,23 @@ export function gallerySelection<T>(app: App, prefix: string, grid: HTMLElement,
         !grid.getClientRects().length || document.querySelector('dialog[open]') ||
         (event.target instanceof Element && event.target.closest('input:not([type=checkbox]),textarea,select,[contenteditable]'))) return;
     if (event.ctrlKey && event.code === 'KeyZ') {
-      const undo = document.querySelector<HTMLButtonElement>('#notifications [id^="gallery-undo-"]');
-      if (undo && (prefix === 'gallery' || undo.id.startsWith('gallery-undo-folder-'))) {
-        event.preventDefault();
-        undo.click();
-      }
+      event.preventDefault();
+      undoGallery();
     }
     if (bar.hidden) return;
+    if (!event.ctrlKey && event.code === 'Space' && !(event.target instanceof Element && event.target.closest('button, input:not(.batch-box input)'))) {
+      const card = grid.querySelector<HTMLElement>('[data-selection-index="' + (anchor >= 0 ? anchor : [...selected][0] ?? 0) + '"]');
+      if (card) {event.preventDefault(); card.querySelector<HTMLButtonElement>('.gallery-image-button')?.click();}
+    }
     if (event.ctrlKey && event.code === 'KeyA') { event.preventDefault(); all.click(); }
     if (!event.ctrlKey && selected.size && event.code === 'Delete') { event.preventDefault(); drop.click(); }
     if (!event.ctrlKey && event.code === 'Escape') clear.click();
   });
   reset([]);
-  return { attach, reset, busy: () => busy, picked: () => scope.filter((_, i) => selected.has(i)), targets: () => scope.filter((_, i) => !selected.size || selected.has(i)) };
+  function focus(index:number):void {
+    selected = new Set([index]);
+    anchor = index;
+    refresh();
+  }
+  return { attach, reset, focus, selected:(i:number)=>selected.has(i), busy: () => busy, picked: () => scope.filter((_, i) => selected.has(i)), targets: () => scope.filter((_, i) => !selected.size || selected.has(i)) };
 }

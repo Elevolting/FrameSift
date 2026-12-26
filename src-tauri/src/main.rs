@@ -12,6 +12,7 @@ mod review_actions;
 mod workspace;
 mod library;
 mod gallery_folders;
+mod organize;
 mod gallery_files;
 mod plan;
 mod shared_plan;
@@ -31,6 +32,7 @@ fn main() {
         .setup(|app| {
             app.manage(plan::Exports::default());
             app.manage(gallery_folders::Folders::default());
+            app.manage(organize::History::default());
             app.manage(ffmpeg::VideoSession::new()?);
             app.manage(http::HttpState::new()?);
             Ok(())
@@ -68,6 +70,12 @@ fn main() {
             plan::plan_cancel,
             plan::plan_export,
             library::library_list,
+            organize::transfer_image,
+            organize::transfer_png,
+            organize::undo_transfer,
+            organize::inspect_folders,
+            organize::recycle_folders,
+            organize::rename_folder,
             gallery_folders::create_folder,
             gallery_folders::undo_folder,
             gallery_folders::forget_folder_undo,

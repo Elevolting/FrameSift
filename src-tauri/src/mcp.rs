@@ -375,6 +375,15 @@ fn pictures(result: Result<Vec<(Value, Vec<u8>)>, String>) -> Result<CallToolRes
     Ok(CallToolResult::success(blocks))
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(deny_unknown_fields)]
+struct DirectoryQuery {
+    directory: PathBuf,
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+
 #[derive(Clone)]
 struct FrameSift {
     reviews: review::Sessions,
@@ -401,6 +410,28 @@ impl FrameSift {
         Parameters(input): Parameters<Shot>,
     ) -> Result<CallToolResult, ErrorData> {
         reply(save_shot(input))
+    }
+
+    #[tool(description = "List an explicit local image folder with relative keys, paired TXT flags and current IDs for library_copy. Default page 100, maximum 500.")]
+    async fn library_catalog(&self, Parameters(input): Parameters<DirectoryQuery>) -> Result<CallToolResult, ErrorData> {
+        let offset = input.offset.unwrap_or(0);
+        let limit = input.limit.unwrap_or(100);
+        if !(1..=500).contains(&limit) {return reply(Err("limit 应为 1 到 500".into()))}
+        reply(crate::plan::entries_in(vec![input.directory]).map(|items| {
+            let total = items.len();
+            let files = items.into_iter().skip(offset).take(limit).collect::<Vec<_>>();
+            json!({"total":total,"offset":offset,"files":files})
+        }))
+    }
+
+    #[tool(description = "Copy a single current library_catalog item and its matching TXT to an existing destination directory. Rejects stale IDs and collisions. Keeps the originals.")]
+    async fn library_copy(&self, Parameters(input): Parameters<crate::organize::CopyInput>) -> Result<CallToolResult, ErrorData> {
+        reply(crate::organize::copy_selected(input))
+    }
+
+    #[tool(description = "Read shared plan decisions, crops, file identities and revision without changing the current review queue.")]
+    async fn plan_status(&self, Parameters(input): Parameters<shared_plan::Open>) -> Result<CallToolResult, ErrorData> {
+        reply(shared_plan::status(input))
     }
 
     #[tool(description = "List source categories in a FrameSift workspace with IDs and counts. Use source_id in plan_create. Desktop-only galleries must explicitly share a plan first.")]

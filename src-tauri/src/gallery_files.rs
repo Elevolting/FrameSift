@@ -145,7 +145,7 @@ pub(crate) fn gallery_recycle(directory: PathBuf, key: String, hash: String) -> 
     recycle(&[directory.join(key.replace('/', std::path::MAIN_SEPARATOR_STR))])
 }
 
-fn check_removable(actual: &Path) -> Result<(), String> {
+pub(crate) fn check_removable(actual: &Path) -> Result<(), String> {
     if actual
         .components()
         .any(|part| part.as_os_str().eq_ignore_ascii_case(".framesift-plans"))
@@ -196,7 +196,7 @@ pub(crate) fn gallery_recycle_many(
 }
 
 #[cfg(windows)]
-fn recycle(paths: &[PathBuf]) -> Result<(), String> {
+pub(crate) fn recycle(paths: &[PathBuf]) -> Result<(), String> {
     use windows::{
         core::{Result as WinResult, HSTRING},
         Win32::{
@@ -257,7 +257,7 @@ fn recycle(paths: &[PathBuf]) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn recycle(_paths: &[PathBuf]) -> Result<(), String> {
+pub(crate) fn recycle(_paths: &[PathBuf]) -> Result<(), String> {
     Err("回收站功能仅支持 Windows".into())
 }
 

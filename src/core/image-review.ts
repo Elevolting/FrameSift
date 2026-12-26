@@ -6,10 +6,10 @@ import type { GalleryItem, Rect } from './types';
 
 export const target = 40;
 type Tier = '主选' | '导入' | '备选';
-export interface InputImage { path: string; blob: Blob; caption?: Blob; folder?: string }
+export interface InputImage { galleryKey?: string; path: string; blob: Blob; caption?: Blob; folder?: string }
 type Candidate = ReviewInput & { tag: string; tier: Tier };
 export interface Picture {
-  path: string; tag: string; tier: Tier; id: string; animated: boolean;
+  galleryKey?: string; path: string; tag: string; tier: Tier; id: string; animated: boolean;
   caption?: Blob; readCaption?: () => Promise<Blob>; read: () => Promise<Blob>;
 }
 export interface Group { sharedWorkspace?: string; name: string; tag: string; images: Picture[]; key: string; scope: string }
@@ -32,7 +32,7 @@ function checkTag(tag: string): string {
 export function galleryInputs(items: readonly GalleryItem[]): InputImage[] {
   return items.map((item, index) => {
     const caption = normalizeCaption(item.trigger, item.caption);
-    return { path: (index + 1) + '-' + item.label + '.png', blob: item.png,
+    return { galleryKey: item.id, path: (index + 1) + '-' + item.label + '.png', blob: item.png,
       ...(caption ? { caption: new Blob([caption], { type: 'text/plain' }) } : {}) };
   });
 }
@@ -174,7 +174,7 @@ async function collect(inputs: readonly ReviewInput[], label: string, signal: Ab
       const id = await digest(data);
       if (!set.has(id)) {
         const read = 'load' in input ? verifiedReader(input, id) : storedReader(entry.blob);
-        set.set(id, { path: entry.path, id, tag, tier, animated: moving(entry.path, data), read,
+        set.set(id, { ...(entry.galleryKey ? { galleryKey: entry.galleryKey } : {}), path: entry.path, id, tag, tier, animated: moving(entry.path, data), read,
           ...(entry.caption ? { caption: entry.caption } : {}) });
         unique++;
       }

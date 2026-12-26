@@ -1,6 +1,7 @@
 import { chooseDesktopDirectory, native } from '../core/runtime';
 import { button, createDialog, query, run } from './common';
 import type { App } from './common';
+import { recordUndo } from './gallery-actions';
 import { joinFile } from './gallery-location';
 
 export function folderUndo(app: App, message: string, label: string, restore: () => Promise<void>): HTMLButtonElement {
@@ -9,14 +10,15 @@ export function folderUndo(app: App, message: string, label: string, restore: ()
     undo.disabled = true;
     try {
       await restore();
+      undo.dispatchEvent(new Event('completed'));
       undo.closest('.notice')?.remove();
     } finally { undo.disabled = false; }
   });
-  app.notice(message, 'ok', undo);
+  recordUndo(app,message,undo);
   return undo;
 }
 
-export function folderDialog(app: App, created: (path: string) => Promise<void>, removed: (path: string) => Promise<void>) {
+export function folderDialog(app: App, created: (path: string, mode: string) => Promise<void>, removed: (path: string) => Promise<void>) {
   const dialog = createDialog('new-folder', '新建文件夹');
   dialog.insertAdjacentHTML('beforeend', `
     <form class="panel-body stack">
@@ -25,12 +27,13 @@ export function folderDialog(app: App, created: (path: string) => Promise<void>,
         <button id="new-folder-choose" class="btn" type="button">选择位置</button>
       </div>
       <label class="field">文件夹名称<input id="new-folder-name" required maxlength="255" autocomplete="off"></label>
-      <p class="muted">创建后在图库打开。可撤销新建的空文件夹，已有图片不会移动。</p>
+      <label class="field">创建后<select id="new-folder-mode"><option value="">打开空文件夹</option><option value="copy">复制所选图片和 TXT</option><option value="move">移动所选图片和 TXT</option></select></label>
       <p class="error-text" role="alert" id="new-folder-error"></p>
       <div class="row"><button class="btn plum" id="new-folder-create" type="submit">创建并打开</button>
         <button class="btn" type="button" id="new-folder-cancel">取消</button></div>
     </form>`);
   const form = query<HTMLFormElement>(dialog, 'form');
+  const mode = query<HTMLSelectElement>(form,'#new-folder-mode');
   const parent = query<HTMLInputElement>(form, '#new-folder-parent');
   const name = query<HTMLInputElement>(form, '#new-folder-name');
   const error = query(form, '#new-folder-error');
@@ -60,13 +63,16 @@ export function folderDialog(app: App, created: (path: string) => Promise<void>,
         await native<void>('undo_folder', { token });
         await removed(path);
       });
-      const dismiss = query<HTMLButtonElement>(undo.closest('.notice')!, '.notice-close');
-      dismiss.addEventListener('click', () => run(app, () => native<void>('forget_folder_undo', { token })));
-      run(app, () => created(path));
+      undo.addEventListener('expired', () => run(app, () => native<void>('forget_folder_undo', { token })));
+      run(app, () => created(path,mode.value));
     } catch (reason) { error.textContent = String(reason); }
     finally { for (const control of controls) control.disabled = false; }
   };
-  return (directory: string) => {
+  return (directory: string, count:number, movable:boolean) => {
+    mode.parentElement!.hidden = !count;
+    mode.options[2]!.disabled = !movable;
+    mode.value = count ? 'copy' : '';
+    submit.textContent = count ? '创建 · 已选 ' + count + ' 张' : '创建并打开';
     parent.value = directory;
     name.value = '';
     error.textContent = '';

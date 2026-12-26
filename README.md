@@ -53,24 +53,32 @@
 
 ---
 
+## 1.5.0 · Gallery organization and review
+
+- On desktop, use checkboxes, `Ctrl` or `Shift` to select folders for review. Unlinking removes top-level shortcuts only. Recycling a folder includes **all** images, TXT files, subfolders and other contents. Check the inventory before confirming. Restore from the Windows Recycle Bin.
+- Open the selection list to manage picks across directories. Delete applies to the current list only. Use the internal clipboard (`Ctrl+C/X/V`), right-click or create a folder to organize picks. Copies and moves include paired TXT files. Conflicts are reported without overwriting. Local and project images support copying. Only external originals can be moved. Moving or renaming files can invalidate plans that reference the old paths.
+- Use `Ctrl+Z` or history for the last 20 undoable operations in this session. Supported actions include unlinking, creating empty folders, copying, moving, renaming, metadata edits and local gallery removal. Restore recycled external items from Windows.
+- Use `Alt+Left/Right` for history, `Alt+Up` for the parent, `F5` to refresh, Space to preview and arrow keys to browse. Adjust text and thumbnail sizes or collapse the sidebar. Right-click to set favorites, ratings, tags and groups. Search and filter by these attributes or the last recorded local review state. Each plan retains independent decisions.
+- Create a plan from the selection or choose an existing private plan and append the picks. Link the exported folder directly from Review. Create a new shared copy when needed.
+
 ## 1.4.6 · Continuous scrolling and folder controls
 
 - Gallery loads more cards as you approach the bottom. Keep dragging at the lower window edge to extend the rectangle across batches. Press `Esc` during a drag to cancel or release and press `Delete` to inspect the list.
 - On Windows, use the new folder button in the sidebar or press `Ctrl+Shift+N`. Choose a parent and enter a name. Inside a linked folder the current directory is preselected. The new folder opens immediately. Empty directories appear in the sidebar. Move up a level or refresh the current subfolder.
-- While the notice is visible, click undo or press `Ctrl+Z` in Gallery to undo creation of an empty folder. Undo refuses moved, replaced or nonempty folders. Removing a folder link keeps its files and can be undone from the notice.
+- Use history or press `Ctrl+Z` in Gallery to undo creation of an empty folder. Undo refuses moved, replaced or nonempty folders. Removing a folder link keeps its files and can be undone from the notice.
 
 ## 1.4.5 · Drag selection and review plans from selected images
 
 - Drag from a thumbnail or a gap between cards to select images. Move toward the top or bottom of the window to scroll. Release to finish selecting. A single click still opens a preview.
 - Hold `Ctrl` while dragging to toggle items in the rectangle or `Shift` to add them. Press `Esc` during a drag to restore the previous selection or afterward to clear it. Selecting loaded items narrows a previous `Ctrl+A` selection to the loaded pages.
-- Press `Delete` to check the list before confirming. Use `Ctrl+Z` in the local or project gallery while the undo notice is visible to restore the latest batch. Restore linked files from the Windows Recycle Bin.
+- Press `Delete` to check the list before confirming. Use `Ctrl+Z` in the local or project gallery during the current session to restore the latest batch. Restore linked files from the Windows Recycle Bin.
 - On desktop, the plan button above the images starts a plan with just the selected images. To start with entire categories, check them in the sidebar and use the sidebar plan button. You can add other categories and folders in the plan dialog.
 
 ## 1.4.4 · Gallery selection and batch removal
 
-Select image checkboxes and use `Shift` to extend a range. Loading more preserves selection. Select loaded items or use `Ctrl+A` for all pages in the current filter. Changing filters, sources or pages outside Gallery clears image selection. Sidebar category checkboxes are for review plans.
+Select image checkboxes and use `Shift` to extend a range. Loading more preserves selection. Select loaded items or use `Ctrl+A` for all pages in the current filter. The selection list retains picks across sources. Sidebar category checkboxes are for review plans.
 
-Quick review, AI crop and gallery exports use the selected images when present. Press `Esc` to clear or `Delete` to inspect the confirmation list. Local gallery deletion and project index removal support batch undo while the notification is open. Project images remain on disk. Windows linked folders send confirmed images to the system Recycle Bin and retain their matching TXT files. Browser folder links do not support disk deletion.
+Quick review, AI crop and gallery exports use the selected images when present. Press `Esc` to clear or `Delete` to inspect the confirmation list. Local gallery deletion and project index removal support batch undo in the current session history. Project images remain on disk. Windows linked folders send confirmed images to the system Recycle Bin and retain their matching TXT files. Browser folder links do not support disk deletion.
 
 ## 1.4.3 · Resume, revisit and share a review plan
 
@@ -78,10 +86,13 @@ Resume the latest plan from the review page. Edit a private plan to add video ca
 
 On Windows, open **MCP 计划**, choose a workspace and create a shared copy. The private plan stays separate. The shared snapshot includes the selected gallery PNGs and available captions, references external images in place and carries over decisions and crop boxes. Keep `.framesift-plans/`, `image-review/` and the referenced sources. The handoff stays on the local computer.
 
-Reconnect to `FrameSift.exe --mcp` over stdio for 21 tools. Initialize a selected folder using `workspace_paths` with `update: {}` if needed.
+Reconnect to `FrameSift.exe --mcp` over stdio for 24 tools. Initialize a selected folder using `workspace_paths` with `update: {}` if needed.
 
 | Tool | Workflow |
 | --- | --- |
+| `library_catalog` | List image keys, current IDs and paired captions in `directory`. Accepts `offset` and `limit`. |
+| `library_copy` | Copy a current `directory`, `key` and `id` pair to an existing `destination` without overwriting. |
+| `plan_status` | Read decisions, crops and revision by `workspace` and `plan_id` without changing the active queue. |
 | `gallery_sources` | List workspace categories and counts. Share a private gallery plan from the desktop first. |
 | `plan_create` | Supply `workspace`, `name` and one or more of `source_ids`, `gallery_ids` and `directories`. The new queue starts pending. |
 | `plan_list` | Inspect shared plans, counts and revisions in a workspace. |
@@ -100,7 +111,7 @@ Open a plan created by MCP from **MCP 计划 → 读取共享计划 → 接续�
 ## 1.4.1 · Image locations, deletion and review sources
 
 - Click a gallery preview to see its location. On Windows, FrameSift checks the export manifest and verifies PNG content before offering to copy the path or select the image in Explorer. The source video has its own shortcut when available. If a local gallery image has no known copy, search a folder for the same PNG or save and reveal a new copy.
-- Local gallery deletion leaves exports and source videos untouched. Undo is available while the notification is open. Removing a project entry keeps its file. In linked Windows folders, confirmed file deletion sends the image to the Recycle Bin and keeps the matching TXT. Unlinking a folder leaves all files in place.
+- Local gallery deletion leaves exports and source videos untouched. Undo is available in the current session history. Removing a project entry keeps its file. In linked Windows folders, confirmed file deletion sends the image to the Recycle Bin and keeps the matching TXT. Unlinking a folder leaves all files in place.
 - Select linked gallery folders and subfolders directly in a new review plan. For quick review, choose one or more video sources from the gallery picker on the review page.
 
 ## 1.4.0 · External datasets and review plans

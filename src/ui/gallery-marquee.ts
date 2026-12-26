@@ -28,6 +28,7 @@ export function galleryMarquee(grid: HTMLElement, bar: HTMLElement, busy: () => 
   let drag: Drag | null = null;
   let frame = 0;
   let blockClick = false;
+  let rects: { index:number; left:number; top:number; right:number; bottom:number }[] | null = null;
 
   // A four-pixel grid track reserves the measured height without rebalancing prior pages.
   const layout = new ResizeObserver(entries => {
@@ -36,6 +37,7 @@ export function galleryMarquee(grid: HTMLElement, bar: HTMLElement, busy: () => 
       const height = entry.borderBoxSize[0]!.blockSize;
       if (height > 0) entry.target.style.gridRowEnd = 'span ' + Math.ceil((height + 16) / 4);
     }
+    rects = null;
     // Resume an edge drag when slow thumbnails extend the scroll range.
     schedule();
   });
@@ -49,10 +51,16 @@ export function galleryMarquee(grid: HTMLElement, bar: HTMLElement, busy: () => 
     const right = Math.min(bounds.right, Math.max(x, state.x));
     const bottom = Math.min(bounds.bottom, Math.max(y, state.y));
     const next = new Set(state.mode === 'replace' ? [] : state.initial);
-    for (const card of grid.querySelectorAll<HTMLElement>('[data-selection-index]')) {
+    // Grid-relative positions stay valid across scroll frames until layout changes.
+    rects ??= [...grid.querySelectorAll<HTMLElement>('[data-selection-index]')].map(card => {
       const r = card.getBoundingClientRect();
-      if (r.right <= left || r.bottom <= top || r.left >= right || r.top >= bottom) continue;
-      const index = Number(card.dataset.selectionIndex);
+      return {index:Number(card.dataset.selectionIndex),left:r.left-bounds.left,right:r.right-bounds.left,
+        top:r.top-bounds.top,bottom:r.bottom-bounds.top};
+    });
+    for (const r of rects) {
+      if (r.top >= bottom - bounds.top) break;
+      if (r.right <= left-bounds.left || r.bottom <= top-bounds.top || r.left >= right-bounds.left) continue;
+      const index = r.index;
       if (state.mode === 'toggle' && state.initial.has(index)) next.delete(index);
       else next.add(index);
     }
@@ -85,6 +93,7 @@ export function galleryMarquee(grid: HTMLElement, bar: HTMLElement, busy: () => 
   function end(): void {
     const state = drag;
     drag = null;
+    rects = null;
     cancelAnimationFrame(frame);
     frame = 0;
     box.hidden = true;
@@ -155,6 +164,7 @@ export function galleryMarquee(grid: HTMLElement, bar: HTMLElement, busy: () => 
   window.addEventListener('resize', cancel);
   return {
     attach(card: HTMLElement, index: number) {
+      rects = null;
       card.dataset.selectionIndex = String(index);
       layout.observe(card);
     },
