@@ -1,3 +1,4 @@
+import { gallerySources } from '../core/gallery-sources';
 import { imageBlob, resizeImage } from '../core/video';
 import { icon } from '../brand/logo';
 import { browserLibrary, desktopLibrary, folders, remember } from '../core/library';
@@ -9,7 +10,7 @@ import type { Directory } from '../core/types';
 import type { App } from './common';
 
 export function library(root: HTMLElement, app: App, refresh: () => void,
-  review: (files: LibraryFile[]) => Promise<void>, plan: (paths: string[]) => void, crop: (files: LibraryFile[]) => void) {
+  review: (files: LibraryFile[]) => Promise<void>, plan: (paths: string[], ids: string[]) => void, crop: (files: LibraryFile[]) => void) {
   const sidebar = query(root, '#library-side');
   const local = query(root, '#gallery-local');
   const panel = query(root, '#library-panel');
@@ -56,6 +57,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
   const previewURLs: string[] = [];
   const browser = new Map<string, Library>();
   const localLabel = app.project ? '工作区图库' : '本机图库';
+  const checked = new Set<string>();
   let paths = desktop ? folders() : [];
   let current = '';
   let subfolder = '';
@@ -76,18 +78,23 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     refresh();
   }
 
+  function createPlan(): void {
+    plan([], checked.size ? [...checked] : source ? [source] : []);
+  }
+
   function renderList(): void {
     local.hidden = !!current;
     panel.hidden = !current;
     const keyword = find.value.trim().toLowerCase();
     list.replaceChildren();
-    function entry(id: string, label: string, count: string, chosen: boolean, select: () => void): void {
+    function entry(id: string, label: string, count: string, chosen: boolean, select: () => void): HTMLButtonElement {
       const action = button('library-' + id, '', 'source-entry');
       action.title = label;
       action.setAttribute('aria-pressed', String(chosen));
       action.append(element('span', 'source-name', label), element('span', 'mono muted', count));
       action.onclick = () => { select(); window.scrollTo(0, 0); };
       list.append(action);
+      return action;
     }
     entry('home', localLabel, String(app.state.gallery.length), !current && !source, () => showLocal(''));
     list.append(element('h3', '', '外置文件夹'));
@@ -119,15 +126,37 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
       });
     });
     if (!paths.length) list.append(element('p', 'muted', desktop ? '关联原目录，添加时不复制图片。' : '仅在本次打开期间可用。'));
-    const sources = new Map<string, { name: string; count: number }>();
-    for (const { source: item } of app.state.gallery) {
-      const name = item.kind === 'image' ? '图片裁剪' : item.name;
-      const id = item.kind === 'image' ? 'images' : item.id;
-      sources.set(id, { name, count: (sources.get(id)?.count ?? 0) + 1 });
-    }
-    list.append(element('h3', '', '视频与图片'));
-    [...sources].sort((a, b) => a[1].name.localeCompare(b[1].name, 'zh-CN', { numeric: true })).forEach(([id, item], i) => {
-      if (item.name.toLowerCase().includes(keyword)) entry('source-' + i, item.name, String(item.count), !current && source === id, () => showLocal(id));
+    const sources = gallerySources(app.state.gallery);
+    const heading = element('div', 'row spaced', '');
+    const create = button('library-create-plan', '新建终审计划', 'table-link');
+    create.hidden = !desktop || !sources.length;
+    const update = () => {
+      create.textContent = checked.size ? `建计划 · ${checked.size} 类` : '新建终审计划';
+      query(root, '#gallery-plan').textContent = checked.size ? `用所选 ${checked.size} 类建计划` : '新建终审计划';
+    };
+    for (const id of checked) if (!sources.some(s => s.id === id)) checked.delete(id);
+    create.onclick = createPlan;
+    update();
+    heading.append(element('h3', '', '视频与图片'), create);
+    list.append(heading);
+    sources.forEach(({ id, name, items }, i) => {
+      if (!name.toLowerCase().includes(keyword)) return;
+      const action = entry('source-' + i, name, String(items.length), !current && source === id, () => showLocal(id));
+      if (!desktop) return;
+      const row = element('div', 'row gallery-source', '');
+      const check = element('input', '', '');
+      check.type = 'checkbox';
+      check.id = 'library-check-' + i;
+      check.setAttribute('aria-label', '加入终审计划 · ' + name);
+      check.title = '勾选加入终审计划';
+      check.checked = checked.has(id);
+      check.onchange = () => {
+        if (check.checked) checked.add(id);
+        else checked.delete(id);
+        update();
+      };
+      action.replaceWith(row);
+      row.append(check, action);
     });
   }
 
@@ -274,7 +303,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
   proof.onclick = () => run(app, () => review(files));
   ai.onclick = () => crop(files);
   field('open').hidden = field('reload').hidden = !desktop;
-  field('plan').onclick = () => plan([subfolder ? current + '\\' + subfolder.replaceAll('/', '\\') : current]);
+  field('plan').onclick = () => plan([subfolder ? current + '\\' + subfolder.replaceAll('/', '\\') : current], []);
   field('open').onclick = () => run(app, () => native<void>('workspace_open', { directory: subfolder ? current + '\\' + subfolder : current, child: '' }));
   field('reload').onclick = () => run(app, () => open(current));
   field('forget').onclick = () => {
@@ -285,6 +314,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
   };
   return {
     source: () => source,
+    createPlan,
     local: () => showLocal(''),
     refresh() {
       if (source && !app.state.gallery.some(item => (item.source.kind === 'image' ? 'images' : item.source.id) === source)) source = '';

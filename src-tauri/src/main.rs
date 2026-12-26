@@ -27,6 +27,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            app.manage(plan::Exports::default());
             app.manage(ffmpeg::VideoSession::new()?);
             app.manage(http::HttpState::new()?);
             Ok(())
@@ -55,6 +56,9 @@ fn main() {
             workspace::workspace_write,
             workspace::workspace_open,
             plan::plan_list,
+            plan::plan_begin,
+            plan::plan_append,
+            plan::plan_cancel,
             plan::plan_export,
             library::library_list,
             library::library_read,

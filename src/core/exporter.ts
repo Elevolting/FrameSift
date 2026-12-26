@@ -211,7 +211,7 @@ function organize(items: readonly GalleryItem[], reservedNames: Iterable<string>
   });
 }
 
-function frameStem(item: GalleryItem): string {
+export function frameStem(item: GalleryItem): string {
   const source = cleanName(item.source.name.replace(/\.[^.]+$/, ''));
   return `${source}_${String(Math.round(item.time * 1_000_000)).padStart(9, '0')}`;
 }

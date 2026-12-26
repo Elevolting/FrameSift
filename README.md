@@ -53,6 +53,13 @@
 
 ---
 
+## 1.4.2 · Review plans from video categories
+
+1. In the Windows gallery sidebar, check one or more video categories and create a plan. The plan dialog also lets you combine categories with linked folders. Each category includes all its saved images, even when the original video is offline.
+2. Name the plan and review the queue. Each plan saves its own decisions and crop boxes. Reopening a plan adds new images from its categories as pending. Keep the gallery items you want to review, since the plan references them.
+3. Choose the parent directory and a new folder name. Export all accepted items together and open the finished folder. Gallery PNG names include the source and timestamp, with suffixes for collisions and matching TXT files when captions exist.
+4. To reuse earlier quick review decisions, reopen the same gallery queue and select custom folder export. Uncheck that option for the original count-based routing. New plans have independent progress.
+
 ## 1.4.1 · Image locations, deletion and review sources
 
 - Click a gallery preview to see its location. On Windows, FrameSift checks the export manifest and verifies PNG content before offering to copy the path or select the image in Explorer. The source video has its own shortcut when available. If a local gallery image has no known copy, search a folder for the same PNG or save and reveal a new copy.
@@ -71,7 +78,7 @@
 
 - Search video sources and browse linked folders and subfolders. Desktop links survive restarts. Refresh a folder, reveal a file in Explorer or start a plan from the folder. Removing a link leaves the originals untouched. Project captures and crops have separate folder shortcuts. The local gallery uses application storage and provides an output folder shortcut. Browser folder links last for the current session.
 - AI cropping accepts a filtered set, a single preview or accepted images. Starting a crop sends resized inputs and any selected references to the configured vision service. Results go to Gallery for optional review. Video extraction can also save successful crops directly when enabled.
-- Quick review loads one image directory at a time. Disable directory grouping before reopening a legacy whole-folder or MCP queue. Quick review retains the existing export thresholds and handles ZIPs and handoff projects.
+- Quick review loads one image directory at a time. Disable directory grouping before reopening a legacy whole-folder or MCP queue. Quick review of external files, ZIPs and handoff projects retains the existing export thresholds.
 
 ## 1.3.0 · Shared image review over MCP
 
