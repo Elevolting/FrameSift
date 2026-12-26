@@ -36,6 +36,8 @@ export function galleryMarquee(grid: HTMLElement, bar: HTMLElement, busy: () => 
       const height = entry.borderBoxSize[0]!.blockSize;
       if (height > 0) entry.target.style.gridRowEnd = 'span ' + Math.ceil((height + 16) / 4);
     }
+    // Resume an edge drag when slow thumbnails extend the scroll range.
+    schedule();
   });
 
   function paint(state: Drag): void {

@@ -1,3 +1,4 @@
+import { galleryScroll } from './gallery-scroll';
 import { gallerySelection, confirmRemoval } from './gallery-selection';
 import { galleryLocation } from './gallery-location';
 import type { LibraryFile } from '../core/library';
@@ -101,9 +102,7 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
         </div>
       </details>
       <div id="gallery-grid" class="masonry"></div>
-      <footer class="panel-foot gallery-pagination" hidden>
-        <button type="button" class="btn" id="gallery-more" aria-controls="gallery-grid"></button>
-      </footer>
+      <footer class="panel-foot gallery-pagination muted" id="gallery-progress" hidden></footer>
     </section></div>`;
   const container = query(root, '#gallery-grid');
   const sources = library(root, app, render, review.fromFolder, review.plan, review.pickedPlan, crop);
@@ -119,8 +118,7 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
   const duplicateOnly = query<HTMLInputElement>(root, '#gallery-duplicate-only');
   const scanStatus = query(root, '#gallery-scan-status');
   const selection = gallerySelection<GalleryItem>(app, 'gallery', container, app.project ? '批量移出' : '批量删除', removeImages, sources.updatePlan);
-  const pagination = query(root, '#gallery-local .gallery-pagination');
-  const more = query<HTMLButtonElement>(root, '#gallery-more');
+  const pagination = galleryScroll(query(root, '#gallery-progress'), appendPage);
   const modal = createDialog('gallery-preview', '裁剪预览');
   const body = element('div', 'panel-body stack', '');
   modal.append(body);
@@ -355,7 +353,7 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
     selection.reset([]);
     items = [];
     shownCount = 0;
-    pagination.hidden = true;
+    pagination.pause();
   }
 
   function appendPage(): void {
@@ -397,8 +395,7 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
       return card;
     }));
     shownCount += page.length;
-    pagination.hidden = shownCount >= items.length;
-    more.textContent = `加载更多（已显示 ${shownCount} / ${items.length}）`;
+    pagination.ready(shownCount, items.length);
   }
 
   function render(): void {
@@ -433,7 +430,6 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
   role.onchange = render;
   duplicateOnly.onchange = render;
   scanButton.onclick = () => run(app, scanDuplicates);
-  more.onclick = appendPage;
   function exportSelection(send: (list: GalleryItem[]) => Promise<void>): void {
     run(app, async () => {
       if (exporting || !items.length) return;

@@ -22,7 +22,7 @@
 - **Local Zero-Token Pre-Screening + 3×3 Grid Scan** — Select sharp frames using scene changes and Laplacian sharpness, or enable adaptive selection for multiple diverse candidates per shot. Toggle global 64-bit dHash deduplication and the optional 3×3 contact-sheet scan. The filter funnel shows counts from sampling through fine detection, including fine-detection requests.
 - **Dual Extraction Modes & Crop-Only Captioning** — Extract using the character library or a text description. Optionally caption each crop independently in natural English or Danbooru-style tags to reduce cross-character caption leakage. Re-caption individual crops during review.
 - **Resumable Review** — IndexedDB saves review sessions and periodic extraction checkpoints for crash recovery. Restore saved candidates from the restore bar, compare the source frame and crop side by side, and adjust the crop box interactively. Reassign roles or mark them **Uncertain**, check role reference thumbnails, and edit captions inline. Batch accept or reject filtered candidates, accept by confidence threshold, and use `Ctrl+Z` to undo up to 30 decisions, role changes, or caption edits in the active session.
-- **Dataset Quality & Traceable Export** — Inspect concept counts, recommended `num_repeats`, and short-side resolution distribution in the paginated Gallery. Scan saved crops across the current scope for dHash near-duplicates. Export paired PNG and UTF-8 TXT files with `metadata.jsonl` for provenance and `dataset_config.toml` for sd-scripts.
+- **Dataset Quality & Traceable Export** — Inspect concept counts, recommended `num_repeats`, and short-side resolution distribution in the scrolling Gallery. Scan saved crops across the current scope for dHash near-duplicates. Export paired PNG and UTF-8 TXT files with `metadata.jsonl` for provenance and `dataset_config.toml` for sd-scripts.
 - **Desktop Decoding & Native HTTP (Tauri 2.0 + FFmpeg)** — Probes videos with `ffprobe` and routes through **Direct** (e.g. `MP4/WebM`), **Lossless Remux** (e.g. H.264 in `MKV/MOV/TS/FLV`), or **Preview Transcode + Source-File Lossless Crop** (e.g. 10-bit HEVC, AVI, ProRes). FFmpeg samples source frames sequentially at low resolution for extraction and reports live, cancellable preview-transcode progress. AI requests use native Rust HTTP to bypass browser CORS limits.
 
 ---
@@ -53,9 +53,15 @@
 
 ---
 
+## 1.4.6 · Continuous scrolling and folder controls
+
+- Gallery loads more cards as you approach the bottom. Keep dragging at the lower window edge to extend the rectangle across batches. Press `Esc` during a drag to cancel or release and press `Delete` to inspect the list.
+- On Windows, use the new folder button in the sidebar or press `Ctrl+Shift+N`. Choose a parent and enter a name. Inside a linked folder the current directory is preselected. The new folder opens immediately. Empty directories appear in the sidebar. Move up a level or refresh the current subfolder.
+- While the notice is visible, click undo or press `Ctrl+Z` in Gallery to undo creation of an empty folder. Undo refuses moved, replaced or nonempty folders. Removing a folder link keeps its files and can be undone from the notice.
+
 ## 1.4.5 · Drag selection and review plans from selected images
 
-- Drag from a thumbnail or a gap between cards to select loaded images. Move toward the top or bottom of the window to scroll. Release to finish selecting. A single click still opens a preview.
+- Drag from a thumbnail or a gap between cards to select images. Move toward the top or bottom of the window to scroll. Release to finish selecting. A single click still opens a preview.
 - Hold `Ctrl` while dragging to toggle items in the rectangle or `Shift` to add them. Press `Esc` during a drag to restore the previous selection or afterward to clear it. Selecting loaded items narrows a previous `Ctrl+A` selection to the loaded pages.
 - Press `Delete` to check the list before confirming. Use `Ctrl+Z` in the local or project gallery while the undo notice is visible to restore the latest batch. Restore linked files from the Windows Recycle Bin.
 - On desktop, the plan button above the images starts a plan with just the selected images. To start with entire categories, check them in the sidebar and use the sidebar plan button. You can add other categories and folders in the plan dialog.

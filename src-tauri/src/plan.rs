@@ -68,22 +68,32 @@ pub(crate) fn entries_in(directories: Vec<PathBuf>) -> Result<Vec<Entry>, String
     let mut seen = HashSet::new();
     let mut entries = Vec::new();
     for directory in directories {
-        let base = workspace::root(&directory)?;
-        let mut keys = library::scan(&directory)?;
-        keys.sort();
-        for key in keys.into_iter().filter(|k| image(k)) {
-            let path = base.join(key.replace('/', std::path::MAIN_SEPARATOR_STR));
-            if !seen.insert(path.clone()) {
-                continue;
-            }
-            let (id, caption) = identity(&path)?;
-            entries.push(Entry {
-                directory: directory.clone(),
-                key,
-                id,
-                caption,
-            });
+        let keys = library::scan(&directory)?;
+        entries.extend(entries_for(directory, keys, &mut seen)?);
+    }
+    Ok(entries)
+}
+
+pub(crate) fn entries_for(
+    directory: PathBuf,
+    mut keys: Vec<String>,
+    seen: &mut HashSet<PathBuf>,
+) -> Result<Vec<Entry>, String> {
+    let mut entries = Vec::new();
+    let base = workspace::root(&directory)?;
+    keys.sort();
+    for key in keys.into_iter().filter(|k| image(k)) {
+        let path = base.join(key.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if !seen.insert(path.clone()) {
+            continue;
         }
+        let (id, caption) = identity(&path)?;
+        entries.push(Entry {
+            directory: directory.clone(),
+            key,
+            id,
+            caption,
+        });
     }
     Ok(entries)
 }

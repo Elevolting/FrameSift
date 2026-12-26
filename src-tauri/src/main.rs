@@ -11,6 +11,7 @@ mod review_inputs;
 mod review_actions;
 mod workspace;
 mod library;
+mod gallery_folders;
 mod gallery_files;
 mod plan;
 mod shared_plan;
@@ -29,6 +30,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.manage(plan::Exports::default());
+            app.manage(gallery_folders::Folders::default());
             app.manage(ffmpeg::VideoSession::new()?);
             app.manage(http::HttpState::new()?);
             Ok(())
@@ -66,6 +68,9 @@ fn main() {
             plan::plan_cancel,
             plan::plan_export,
             library::library_list,
+            gallery_folders::create_folder,
+            gallery_folders::undo_folder,
+            gallery_folders::forget_folder_undo,
             library::library_read,
             library::library_reveal,
             gallery_files::gallery_matches,
