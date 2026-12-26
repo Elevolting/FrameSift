@@ -73,6 +73,7 @@ fn main() {
             gallery_files::gallery_save,
             gallery_files::gallery_video,
             gallery_files::gallery_recycle,
+            gallery_files::gallery_recycle_many,
         ])
         .build(tauri::generate_context!())
         .expect("FrameSift could not start the desktop application")

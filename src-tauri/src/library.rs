@@ -35,8 +35,8 @@ pub(crate) fn scan(directory: &Path) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub(crate) async fn library_list(directory: PathBuf) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || scan(&directory))
+pub(crate) async fn library_list(directory: PathBuf) -> Result<Vec<crate::plan::Entry>, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::plan::entries_in(vec![directory]))
         .await
         .map_err(|e| format!("扫描中断：{e}"))?
 }

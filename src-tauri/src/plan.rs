@@ -64,7 +64,7 @@ pub(crate) fn verify(path: &Path, expected: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn list(directories: Vec<PathBuf>) -> Result<Vec<Entry>, String> {
+pub(crate) fn entries_in(directories: Vec<PathBuf>) -> Result<Vec<Entry>, String> {
     let mut seen = HashSet::new();
     let mut entries = Vec::new();
     for directory in directories {
@@ -85,6 +85,11 @@ pub(crate) fn list(directories: Vec<PathBuf>) -> Result<Vec<Entry>, String> {
             });
         }
     }
+    Ok(entries)
+}
+
+pub(crate) fn list(directories: Vec<PathBuf>) -> Result<Vec<Entry>, String> {
+    let entries = entries_in(directories)?;
     if entries.is_empty() {
         return Err("选定目录中没有支持的图片".into());
     }

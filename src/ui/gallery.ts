@@ -1,3 +1,4 @@
+import { gallerySelection, confirmRemoval } from './gallery-selection';
 import { galleryLocation } from './gallery-location';
 import type { LibraryFile } from '../core/library';
 import { desktop, native } from '../core/runtime';
@@ -9,7 +10,7 @@ import { exportZipSelection } from './zip-export';
 import type { GalleryItem } from '../core/types';
 import { canvasOf, contextOf } from '../core/video';
 import type { App } from './common';
-import { confirmAction, blobImage, button, clearURLs, clock, createDialog, element, query, rolePill, run, sectionHeading, selectOptions } from './common';
+import { blobImage, button, clearURLs, clock, createDialog, element, query, rolePill, run, sectionHeading, selectOptions } from './common';
 
 const PAGE_SIZE = 60;
 const SCAN_CHUNK_SIZE = 12;
@@ -117,7 +118,8 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
   const scanButton = query<HTMLButtonElement>(root, '#gallery-scan');
   const duplicateOnly = query<HTMLInputElement>(root, '#gallery-duplicate-only');
   const scanStatus = query(root, '#gallery-scan-status');
-  const pagination = query(root, '.gallery-pagination');
+  const selection = gallerySelection<GalleryItem>(app, 'gallery', container, app.project ? '批量移出' : '批量删除', removeImages);
+  const pagination = query(root, '#gallery-local .gallery-pagination');
   const more = query<HTMLButtonElement>(root, '#gallery-more');
   const modal = createDialog('gallery-preview', '裁剪预览');
   const body = element('div', 'panel-body stack', '');
@@ -280,23 +282,30 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
     run(app, () => app.openSource(item.source, item.time));
   }
 
+  async function removeImages(selected: readonly GalleryItem[]): Promise<void> {
+    if (exporting) throw new Error('请等待本次导出或送审结束。');
+    const warning = app.project ? '只移除工作区图库记录，保留磁盘文件。'
+      : '删除应用内图片，可能是唯一副本。源视频和已导出文件会保留。关闭撤销通知或退出程序后无法撤销。';
+    const names = selected.map(item => `${item.source.name} · ${clock(item.time)} · ${item.width}×${item.height} · ${item.label}`);
+    if (!await confirmRemoval(app.project ? '移出工作区图库' : '删除本机图库图片', warning, names)) return;
+    const restore = await app.storage.removeImages(selected);
+    await app.refreshGallery();
+    const undo = button('gallery-undo-' + crypto.randomUUID(), '撤销删除', 'btn');
+    undo.onclick = () => run(app, async () => {
+      undo.disabled = true;
+      try {
+        await restore();
+        undo.closest('.notice')?.remove();
+        await app.refreshGallery();
+        app.notice(`已恢复 ${selected.length} 张图库图片`, 'ok');
+      } finally { undo.disabled = false; }
+    });
+    app.notice(`${app.project ? '已移出工作区图库' : '已删除本机图库图片'} · ${selected.length} 张`, 'ok', undo);
+  }
+
   function removeAction(item: GalleryItem, id: string): HTMLButtonElement {
     const remove = button(id, app.project ? '移出图库' : '删除图库图片', 'table-link gallery-delete');
-    remove.onclick = () => run(app, async () => {
-      const target = item.source.name + ' · ' + clock(item.time);
-      const message = app.project ? '从工作区图库移除这张记录？磁盘文件会保留。'
-        : '删除应用内的这张图片？如果没有导出，可能是唯一副本。源视频和已导出文件会保留。';
-      if (!await confirmAction(message + '\n' + target)) return;
-      await app.storage.deleteGallery(item.id);
-      await app.refreshGallery();
-      if (app.project) return app.notice('已移出工作区图库，磁盘文件保留。', 'ok');
-      const undo = button('gallery-undo-' + item.id, '撤销删除', 'btn');
-      undo.onclick = () => run(app, async () => {
-        await app.saveGallery([item], 'gallery');
-        undo.closest('.notice')?.remove();
-      });
-      app.notice('已删除本机图库图片 · ' + target, 'ok', undo);
-    });
+    remove.onclick = () => run(app, () => removeImages([item]));
     return remove;
   }
 
@@ -335,6 +344,7 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
     clearURLs(urls);
     body.replaceChildren();
     container.replaceChildren();
+    selection.reset([]);
     items = [];
     shownCount = 0;
     pagination.hidden = true;
@@ -342,9 +352,10 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
 
   function appendPage(): void {
     const page = items.slice(shownCount, shownCount + PAGE_SIZE);
-    container.append(...page.map(item => {
+    container.append(...page.map((item, index) => {
       const card = element('article', 'gallery-card', '');
       card.dataset.galleryId = item.id;
+      selection.attach(card, shownCount + index, item.source.name + ' · ' + clock(item.time));
       const media = button('gallery-preview-' + item.id, '', 'gallery-image-button');
       media.setAttribute('aria-label', `放大预览 ${item.label} ${clock(item.time)}`);
       const image = blobImage(item.png, item.label, '', urls);
@@ -401,6 +412,7 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
     scope = next;
     const duplicateIds = duplicates?.ids;
     items = duplicateOnly.checked && duplicateIds ? scope.filter(item => duplicateIds.has(item.id)) : scope;
+    selection.reset(items);
     count.textContent = `${items.length} 张`;
     ai.disabled = sendReview.disabled = folder.disabled = zip.disabled = exporting || !items.length;
     renderQuality();
@@ -409,7 +421,7 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
     else container.append(element('div', 'empty-state', app.state.gallery.length ? '当前筛选无图片。' : '手动保存的裁剪和接收后存入图库的候选会显示在这里。'));
   }
 
-  ai.onclick = () => crop(items.map(input));
+  ai.onclick = () => crop(selection.targets().map(input));
   role.onchange = render;
   duplicateOnly.onchange = render;
   scanButton.onclick = () => run(app, scanDuplicates);
@@ -417,7 +429,7 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
   function exportSelection(send: (list: GalleryItem[]) => Promise<void>): void {
     run(app, async () => {
       if (exporting || !items.length) return;
-      const exported = items;
+      const exported = selection.targets();
       exporting = true;
       ai.disabled = sendReview.disabled = folder.disabled = zip.disabled = true;
       try { await send(exported); }
@@ -440,6 +452,6 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
     body.replaceChildren();
   };
 
-  return { local: () => { role.value = ''; duplicateOnly.checked = false; sources.local(); }, busy: () => exporting, refresh: render, show: () => { active = true; render(); },
+  return { local: () => { role.value = ''; duplicateOnly.checked = false; sources.local(); }, busy: () => exporting || selection.busy() || sources.busy(), refresh: render, show: () => { active = true; render(); },
     hide: () => { sources.hide(); active = false; scanning = null; clearGallery(); } };
 }

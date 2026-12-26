@@ -1,3 +1,4 @@
+import { gallerySelection, confirmRemoval } from './gallery-selection';
 import { gallerySources } from '../core/gallery-sources';
 import { imageBlob, resizeImage } from '../core/video';
 import { icon } from '../brand/logo';
@@ -46,6 +47,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
   const find = field<HTMLInputElement>('find');
   const filter = field<HTMLInputElement>('filter');
   const grid = field('grid');
+  const selection = desktop ? gallerySelection<LibraryFile>(app, 'library', grid, '批量回收', recycleBatch) : null;
   const more = field('more');
   const picker = field<HTMLInputElement>('picker');
   const proof = field<HTMLButtonElement>('review');
@@ -163,6 +165,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
   function clear(): void {
     clearURLs(urls);
     grid.replaceChildren();
+    selection?.reset([]);
     shown = 0;
     files = [];
   }
@@ -192,6 +195,27 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     return action;
   }
 
+  async function recycleBatch(chosen: readonly LibraryFile[]): Promise<void> {
+    const directory = current;
+    const token = generation;
+    const entries = chosen.map(file => {
+      if (!file.stamp) throw new Error('图片缺少目录版本信息，请刷新后重选。');
+      return { key: file.path, id: file.stamp };
+    });
+    const names = entries.map(entry => joinFile(directory, entry.key));
+    if (!await confirmRemoval('批量移入 Windows 回收站', '只回收下列图片。配对 TXT 保留在原处，恢复请使用系统回收站。', names)) return;
+    if (token !== generation) throw new Error('图库范围已改变，请重新选择。');
+    try {
+      await native<void>('gallery_recycle_many', { directory, items: entries });
+    } finally {
+      if (token === generation) {
+        const updated = await desktopLibrary(directory);
+        if (token === generation) { selected = updated; renderList(); renderFiles(); }
+      }
+    }
+    app.notice(`已移入回收站 · ${chosen.length} 张图片，配对 TXT 已保留`, 'ok');
+  }
+
   async function append(): Promise<void> {
     const token = generation;
     const page = files.slice(shown, shown + 48);
@@ -199,6 +223,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     for (const file of page) {
       const i = shown++;
       const card = element('article', 'gallery-card', '');
+      selection?.attach(card, i, file.path);
       const media = button('library-image-' + i, '', 'gallery-image-button');
       const meta = element('div', 'gallery-meta row spaced', '');
       const name = element('span', 'truncate muted', file.path);
@@ -244,6 +269,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     field('path').textContent = field('path').title = path;
     field<HTMLButtonElement>('plan').disabled = !!keyword;
     files = selected?.files.filter(file => (!subfolder || file.path.startsWith(subfolder + '/')) && file.path.toLowerCase().includes(keyword)) ?? [];
+    selection?.reset(files);
     field('total').textContent = files.length + ' 张';
     proof.disabled = ai.disabled = !files.length;
     if (!files.length) grid.append(element('p', 'empty-state', '未找到匹配图片。ZIP 和交接项目请在「人工终审」打开。'));
@@ -300,8 +326,8 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
   find.oninput = renderList;
   filter.oninput = () => { if (selected) renderFiles(); };
   more.onclick = () => run(app, append);
-  proof.onclick = () => run(app, () => review(files));
-  ai.onclick = () => crop(files);
+  proof.onclick = () => run(app, () => review(selection?.targets() ?? files));
+  ai.onclick = () => crop(selection?.targets() ?? files);
   field('open').hidden = field('reload').hidden = !desktop;
   field('plan').onclick = () => plan([subfolder ? current + '\\' + subfolder.replaceAll('/', '\\') : current], []);
   field('open').onclick = () => run(app, () => native<void>('workspace_open', { directory: subfolder ? current + '\\' + subfolder : current, child: '' }));
@@ -313,6 +339,7 @@ export function library(root: HTMLElement, app: App, refresh: () => void,
     showLocal('');
   };
   return {
+    busy: () => selection?.busy() ?? false,
     source: () => source,
     createPlan,
     local: () => showLocal(''),
