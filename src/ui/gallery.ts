@@ -72,7 +72,7 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
         <div class="row wrap">
           <label class="field">角色<select id="gallery-role"><option value="">全部角色</option></select></label>
         </div>
-        <div class="row wrap"><span id="gallery-count" class="mono muted"></span><button type="button" class="btn" id="gallery-crop">${icon('sparkle')}AI 裁剪</button><button type="button" class="btn plum" id="gallery-review">人工终审</button><button type="button" class="btn" id="gallery-folder">${app.project ? '写入数据集' : '导出到目录'}</button><button type="button" class="btn ink" id="gallery-zip">${icon('save')}导出 ZIP</button></div>
+        <div class="row wrap"><span id="gallery-count" class="mono muted"></span><button type="button" class="btn" id="gallery-crop">${icon('sparkle')}AI 裁剪</button><button type="button" class="btn plum" id="gallery-plan" ${desktop ? '' : 'hidden'}>新建终审计划</button><button type="button" class="btn" id="gallery-review">快速终审</button><button type="button" class="btn" id="gallery-folder">${app.project ? '写入数据集' : '导出到目录'}</button><button type="button" class="btn ink" id="gallery-zip">${icon('save')}导出 ZIP</button></div>
       </header>
       <details class="gallery-quality">
         <summary id="gallery-quality-title">质量概览与近重复扫描</summary>
@@ -424,6 +424,7 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
       finally { exporting = false; ai.disabled = sendReview.disabled = folder.disabled = zip.disabled = !items.length; }
     });
   }
+  query(root, '#gallery-plan').onclick = sources.createPlan;
   sendReview.onclick = () => exportSelection(review.fromGallery);
   zip.onclick = () => exportSelection(list => exportZipSelection(app, list));
   folder.onclick = () => exportSelection(async list => {

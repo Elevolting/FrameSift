@@ -1,39 +1,58 @@
 import { open } from '@tauri-apps/plugin-dialog';
 import { folders, desktopLibrary } from '../core/library';
 import { joinFile } from './gallery-location';
-import { digest } from '../core/image-review';
+import { gallerySources } from '../core/gallery-sources';
+import type { Category } from '../core/gallery-sources';
+import { frameStem, normalizeCaption, numbered } from '../core/exporter';
+import { cropPNG, digest } from '../core/image-review';
 import type { Decisions, Group, Picture } from '../core/image-review';
 import { native } from '../core/runtime';
 import { button, createDialog, element, query, run } from './common';
 import type { App } from './common';
 
-interface Plan { id: string; name: string; directories: string[] }
+interface Plan { id: string; name: string; directories: string[]; sources?: Category[] }
 interface Entry { directory: string; key: string; id: string; caption: boolean }
 export interface Session { plan: Plan; group: Group; entries: Map<string, Entry> }
 
 function validPaths(paths: string[]): boolean {
-  return Array.isArray(paths) && paths.length > 0 && paths.every(path => typeof path === 'string' && path.length > 0);
+  return Array.isArray(paths) && paths.every(path => typeof path === 'string' && path.length > 0);
 }
 
 function recent(key: string): Plan[] {
   const plans: Plan[] = JSON.parse(localStorage.getItem(key) ?? '[]');
   if (!Array.isArray(plans) || plans.some(p => !p || typeof p.id !== 'string' || typeof p.name !== 'string'
-    || !validPaths(p.directories))) throw new Error('本机终审计划列表格式无效');
+    || !validPaths(p.directories) || (p.sources !== undefined && (!Array.isArray(p.sources) ||
+      p.sources.some(s => !s || typeof s.id !== 'string' || typeof s.name !== 'string')))
+    || (!p.directories.length && !p.sources?.length))) throw new Error('本机终审计划列表格式无效');
   return plans;
 }
 
-async function prepare(plan: Plan): Promise<Session> {
-  const entries = await native<Entry[]>('plan_list', { directories: plan.directories });
-  if (!Array.isArray(entries) || !entries.length || entries.some(e => !e || typeof e.directory !== 'string' ||
+async function prepare(plan: Plan, app: App): Promise<Session> {
+  const entries = plan.directories.length ? await native<Entry[]>('plan_list', { directories: plan.directories }) : [];
+  if (!Array.isArray(entries) || entries.some(e => !e || typeof e.directory !== 'string' ||
     typeof e.key !== 'string' || typeof e.caption !== 'boolean' || !/^[a-f0-9]{64}$/.test(e.id))) throw new Error('终审计划文件列表无效');
   const images = entries.map(({ directory, key, id, caption }): Picture => {
     const read = async (text: boolean) => new Blob([await native<ArrayBuffer>('library_read', { directory, key, caption: text, expected: id })]);
     return { path: directory.replaceAll('\\', '/') + '/' + key, id, tier: '导入', tag: plan.name, animated: false,
       read: () => read(false), ...(caption ? { readCaption: () => read(true) } : {}) };
   });
+  const categories = new Map(gallerySources(app.state.gallery).map(s => [s.id, s]));
+  const local: Picture[] = [];
+  for (const source of plan.sources ?? []) {
+    const category = categories.get(source.id);
+    if (!category) throw new Error('图库中已找不到分类「' + source.name + '」，请恢复来源后继续。');
+    for (const item of [...category.items].sort((a, b) => a.time - b.time || a.createdAt - b.createdAt)) {
+      const caption = normalizeCaption(item.trigger, item.caption);
+      const signature = JSON.stringify([item.id, item.createdAt, caption, await digest(await item.png.arrayBuffer())]);
+      const id = await digest(new TextEncoder().encode(signature).buffer);
+      local.push({ id, path: frameStem(item) + '.png', tag: plan.name, tier: '导入', animated: false,
+        read: async () => item.png, ...(caption ? { caption: new Blob([caption], { type: 'text/plain' }) } : {}) });
+    }
+  }
+  if (!local.length && !images.length) throw new Error('所选来源没有可审核的图片');
   const scope = 'plan:' + plan.id;
   const key = await digest(new TextEncoder().encode(scope).buffer);
-  return { plan, entries: new Map(entries.map(e => [e.id, e])), group: { key, scope, tag: plan.name, name: plan.name, images } };
+  return { plan, entries: new Map(entries.map(e => [e.id, e])), group: { key, scope, tag: plan.name, name: plan.name, images: [...local, ...images] } };
 }
 
 export function planManager(app: App, begin: (session: Session) => Promise<void>) {
@@ -43,6 +62,11 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
     <div class="panel-body stack">
       <label class="field">工作计划<select id="plan-recent"></select></label>
       <label class="field">计划名称<input id="plan-name" maxlength="90" placeholder="例如，第一轮精选"></label>
+      <div class="stack small" id="plan-gallery">
+        <div class="row spaced"><strong>${app.project ? '工作区图库' : '本机图库'} · 视频与图片</strong>
+          <button class="table-link" id="plan-all">全选</button></div>
+        <div id="plan-videos"></div>
+      </div>
       <div class="stack small" id="plan-sources">
         <strong>从图库勾选文件夹</strong>
         <div id="plan-library"></div>
@@ -53,9 +77,9 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
           <button class="btn" id="plan-append">添加</button></div>
         <div id="plan-paths" class="stack small"></div>
       </div>
-      <p class="muted">包含子目录内的全部散图。每个计划独立记录进度，同一路径只审一次。导出时自定义文件夹和保存位置。</p>
+      <p class="muted">可单选或混选。继续计划时载入分类新增图片和目录中的散图。通过项统一导出到自定义文件夹。</p>
       <p role="status" id="plan-info"></p>
-      <button class="btn plum" id="plan-start">开始终审</button>
+      <div class="row spaced plan-start-row"><span id="plan-summary" class="muted"></span><button class="btn plum" id="plan-start">开始终审</button></div>
     </div>`);
   const field = <T extends HTMLElement>(id: string) => query<T>(dialog, '#plan-' + id);
   const select = field<HTMLSelectElement>('recent');
@@ -67,6 +91,30 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   const append = field<HTMLButtonElement>('append');
   const close = field<HTMLButtonElement>('close');
   let paths: string[] = [];
+  let sources: Category[] = [];
+  let categories = gallerySources(app.state.gallery);
+  const all = field<HTMLButtonElement>('all');
+  function videoChoices(): void {
+    categories = gallerySources(app.state.gallery);
+    field('videos').replaceChildren(...categories.map(({ id, name, items }, i) => {
+      const label = element('label', 'check', '');
+      const check = element('input', '', '');
+      check.type = 'checkbox';
+      check.id = 'plan-video-' + i;
+      check.value = id;
+      check.onchange = () => {
+        sources = check.checked ? [...sources, { id, name }] : sources.filter(s => s.id !== id);
+        render();
+      };
+      label.title = name;
+      label.append(check, element('span', 'grow', name), element('span', 'mono muted', items.length + ' 张'));
+      return label;
+    }));
+  }
+  all.onclick = () => {
+    sources = sources.length === categories.length ? [] : categories.map(({ id, name }) => ({ id, name }));
+    render();
+  };
   let working = false;
   let saved: Plan[] = [];
 
@@ -136,12 +184,24 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
     const existing = !!select.value;
     select.disabled = close.disabled = working;
     field('sources').hidden = existing;
+    field('gallery').hidden = !categories.length;
+    all.hidden = existing;
+    all.disabled = working;
+    all.textContent = sources.length === categories.length ? '取消全选' : '全选';
+    const ids = new Set(sources.map(s => s.id));
+    for (const check of field('videos').querySelectorAll('input')) {
+      check.checked = ids.has(check.value);
+      check.disabled = existing || working;
+      check.parentElement!.hidden = existing && !check.checked;
+    }
+    const count = categories.reduce((n, s) => n + (ids.has(s.id) ? s.items.length : 0), 0);
+    field('summary').textContent = `图库 ${sources.length} 类 · ${count} 张　文件夹 ${paths.length} 个`;
     for (const check of field('library').querySelectorAll('input')) {
       check.disabled = working || existing;
       check.checked = paths.some(p => p.toLowerCase() === check.value.toLowerCase());
     }
     name.disabled = add.disabled = input.disabled = append.disabled = existing || working;
-    start.disabled = working || !name.value.trim() || (!paths.length && !input.value.trim());
+    start.disabled = working || !name.value.trim() || (!sources.length && !paths.length && !input.value.trim());
     start.textContent = existing ? '继续终审' : '开始终审';
     field('paths').replaceChildren(...paths.map((path, i) => {
       const row = element('div', 'row source-line', '');
@@ -157,6 +217,7 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   function choose(): void {
     const plan = saved.find(p => p.id === select.value);
     paths = plan?.directories ?? [];
+    sources = plan?.sources ?? [];
     input.value = info.textContent = '';
     name.value = plan?.name ?? '终审计划 ' + (saved.length + 1);
     render();
@@ -181,14 +242,14 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   });
   start.onclick = () => run(app, async () => {
     if (!select.value && input.value.trim()) include([input.value]);
-    const plan = saved.find(p => p.id === select.value) ?? { id: crypto.randomUUID(), name: name.value.trim(), directories: paths };
+    const plan = saved.find(p => p.id === select.value) ?? { id: crypto.randomUUID(), name: name.value.trim(), directories: paths, sources };
     working = true;
     render();
     info.textContent = '正在读取图片清单…';
     try {
-      const session = await prepare(plan);
-      localStorage.setItem(key, JSON.stringify([plan, ...saved.filter(p => p.id !== plan.id)]));
+      const session = await prepare(plan, app);
       await begin(session);
+      localStorage.setItem(key, JSON.stringify([plan, ...saved.filter(p => p.id !== plan.id)]));
       dialog.close();
     } catch (error) {
       info.textContent = String(error);
@@ -198,23 +259,44 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
     }
   });
 
-  return (initial: string[]) => {
+  return (initial: string[], ids: string[]) => {
+    videoChoices();
     libraryChoices();
     saved = recent(key);
-    select.replaceChildren(new Option('新建计划', ''), ...saved.map(p => new Option(p.name + ' · ' + p.directories.length + ' 个目录', p.id)));
+    select.replaceChildren(new Option('新建计划', ''), ...saved.map(p => new Option(p.name + ' · ' + (p.sources?.length ?? 0) + ' 类 / ' + p.directories.length + ' 个目录', p.id)));
     choose();
+    sources = categories.filter(s => ids.includes(s.id)).map(({ id, name }) => ({ id, name }));
     include(initial);
     dialog.showModal();
+    dialog.scrollTop = 0;
   };
 }
 
-export async function exportPlan(session: Session, approved: Picture[], marks: Decisions, name: string, directory: string): Promise<string> {
+export async function exportPlan(session: Session | null, approved: Picture[], marks: Decisions, name: string, directory: string,
+  report: (done: number, total: number) => void): Promise<string> {
   if (!name.trim()) throw new Error('请填写导出文件夹名称');
   if (!directory) throw new Error('请先选择输出位置');
-  const items = approved.map(picture => {
-    const entry = session.entries.get(picture.id);
-    if (!entry) throw new Error('图片已不在计划中，请重新打开计划');
-    return { entry, crop: marks[picture.id]?.crop ?? null };
-  });
-  return native<string>('plan_export', { directory, name: name.trim(), items });
+  const token = await native<string>('plan_begin', { directory, name: name.trim() });
+  try {
+    const items = [];
+    for (const [index, picture] of approved.entries()) {
+      report(index + 1, approved.length);
+      const crop = marks[picture.id]?.crop ?? null;
+      const entry = session?.entries.get(picture.id);
+      if (entry) {
+        items.push({ entry, crop });
+        continue;
+      }
+      const original = await picture.read();
+      const png = crop ? await cropPNG(original, crop) : original;
+      const caption = picture.caption ? await picture.caption.text() : null;
+      const stem = session ? picture.path.slice(0, -4) : numbered('FrameSift', index + 1);
+      const header = JSON.stringify({ token, stem, caption }) + '\n';
+      await native<void>('plan_append', await new Blob([header, png]).arrayBuffer());
+    }
+    return await native<string>('plan_export', { token, items });
+  } catch (error) {
+    await native<void>('plan_cancel', { token });
+    throw error;
+  }
 }

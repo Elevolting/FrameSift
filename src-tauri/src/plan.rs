@@ -100,18 +100,49 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(|e| format!("写入 {} 失败：{e}", path.display()))
 }
 
-fn export(directory: PathBuf, name: String, items: Vec<Approved>) -> Result<PathBuf, String> {
+pub(crate) struct Output {
+    directory: PathBuf,
+    target: PathBuf,
+    temp: tempfile::TempDir,
+    used: HashSet<String>,
+}
+
+fn begin(directory: PathBuf, name: String) -> Result<Output, String> {
     fs_export::check_label(&name)?;
-    if items.is_empty() {
-        return Err("没有通过项".into());
-    }
     let base = workspace::root(&directory)?;
     let target = base.join(&name);
     if target.try_exists().map_err(|e| e.to_string())? {
         return Err(format!("目标已存在，请换一个文件夹名：{name}"));
     }
     let temp = tempfile::tempdir_in(&base).map_err(|e| e.to_string())?;
-    let mut used = HashSet::new();
+    Ok(Output {
+        directory: directory.join(name),
+        target,
+        temp,
+        used: HashSet::new(),
+    })
+}
+
+fn allocate(used: &mut HashSet<String>, stem: &str) -> String {
+    let mut unique = stem.to_string();
+    let mut n = 1;
+    while !used.insert(unique.to_lowercase()) {
+        n += 1;
+        unique = format!("{stem}_{n}");
+    }
+    unique
+}
+
+fn export(output: Output, items: Vec<Approved>) -> Result<PathBuf, String> {
+    let Output {
+        directory,
+        target,
+        temp,
+        mut used,
+    } = output;
+    if used.is_empty() && items.is_empty() {
+        return Err("没有通过项".into());
+    }
     for Approved { entry, crop } in items {
         let path = library::resolve(&entry.directory, &entry.key)?;
         verify(&path, &entry.id)?;
@@ -123,12 +154,7 @@ fn export(directory: PathBuf, name: String, items: Vec<Approved>) -> Result<Path
             .extension()
             .and_then(|s| s.to_str())
             .ok_or("图片格式无效")?;
-        let mut unique = stem.to_string();
-        let mut n = 1;
-        while !used.insert(unique.to_lowercase()) {
-            n += 1;
-            unique = format!("{stem}_{n}");
-        }
+        let unique = allocate(&mut used, stem);
         let bytes = read_image(regular(&path)?, &entry.key)?;
         let (data, suffix) = if let Some(rect) = crop {
             let decoded = if ext.eq_ignore_ascii_case("avif") {
@@ -158,16 +184,96 @@ fn export(directory: PathBuf, name: String, items: Vec<Approved>) -> Result<Path
         verify(&path, &entry.id)?;
     }
     fs::rename(temp.path(), &target).map_err(|e| format!("写入 {} 失败：{e}", target.display()))?;
-    Ok(directory.join(name))
+    Ok(directory)
+}
+
+// Keep each in-flight export private until every selected image and sidecar is ready.
+pub(crate) type Exports = std::sync::Mutex<std::collections::HashMap<String, Output>>;
+
+#[tauri::command]
+pub(crate) fn plan_begin(
+    exports: tauri::State<'_, Exports>,
+    directory: PathBuf,
+    name: String,
+) -> Result<String, String> {
+    let output = begin(directory, name)?;
+    let token = uuid::Uuid::new_v4().to_string();
+    exports
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(token.clone(), output);
+    Ok(token)
+}
+
+#[derive(Deserialize)]
+struct Header {
+    token: String,
+    stem: String,
+    caption: Option<String>,
+}
+
+fn append(
+    output: &mut Output,
+    stem: &str,
+    caption: Option<&str>,
+    bytes: &[u8],
+) -> Result<(), String> {
+    fs_export::check_label(stem)?;
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("图库图片不是 PNG".into());
+    }
+    let unique = allocate(&mut output.used, stem);
+    write(&output.temp.path().join(format!("{unique}.png")), bytes)?;
+    if let Some(text) = caption {
+        write(
+            &output.temp.path().join(format!("{unique}.txt")),
+            text.as_bytes(),
+        )?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn plan_append(
+    exports: tauri::State<'_, Exports>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("缺少图库数据".into());
+    };
+    let end = data
+        .iter()
+        .position(|b| *b == b'\n')
+        .ok_or("缺少导出标识")?;
+    let header: Header = serde_json::from_slice(&data[..end]).map_err(|e| e.to_string())?;
+    let mut active = exports.lock().map_err(|e| e.to_string())?;
+    let output = active.get_mut(&header.token).ok_or("导出已结束")?;
+    append(
+        output,
+        &header.stem,
+        header.caption.as_deref(),
+        &data[end + 1..],
+    )
+}
+
+#[tauri::command]
+pub(crate) fn plan_cancel(exports: tauri::State<'_, Exports>, token: String) -> Result<(), String> {
+    exports.lock().map_err(|e| e.to_string())?.remove(&token);
+    Ok(())
 }
 
 #[tauri::command]
 pub(crate) async fn plan_export(
-    directory: PathBuf,
-    name: String,
+    exports: tauri::State<'_, Exports>,
+    token: String,
     items: Vec<Approved>,
 ) -> Result<PathBuf, String> {
-    tauri::async_runtime::spawn_blocking(move || export(directory, name, items))
+    let output = exports
+        .lock()
+        .map_err(|e| e.to_string())?
+        .remove(&token)
+        .ok_or("导出已结束")?;
+    tauri::async_runtime::spawn_blocking(move || export(output, items))
         .await
         .map_err(|e| format!("计划导出中断：{e}"))?
 }
@@ -202,7 +308,8 @@ mod tests {
                 })
                 .collect()
         };
-        let run = |name: &str| export(dir.into(), name.into(), selected());
+        let run =
+            |name: &str| begin(dir.into(), name.into()).and_then(|out| export(out, selected()));
         let out = run("最终训练集").unwrap();
         assert_eq!(
             fs::read(out.join("a.png")).unwrap(),
@@ -216,6 +323,18 @@ mod tests {
             fs::read(out.join("a.txt")).unwrap(),
             fs::read(out.join("a_2.txt")).unwrap()
         );
+        let mut mixed = begin(dir.into(), "混合终审".into()).unwrap();
+        append(
+            &mut mixed,
+            "a",
+            Some("tag"),
+            include_bytes!("../icons/icon.png"),
+        )
+        .unwrap();
+        assert!(!dir.join("混合终审").exists());
+        let combined = export(mixed, selected()).unwrap();
+        assert_eq!(fs::read_to_string(combined.join("a.txt")).unwrap(), "tag");
+        assert!(combined.join("a_3.png").is_file());
         assert!(run("最终训练集").is_err());
         assert!(run("../越界").is_err());
         fs::write(dir.join("二/a.txt"), "changed").unwrap();

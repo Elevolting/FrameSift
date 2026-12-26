@@ -317,6 +317,16 @@ tbody tr:last-child td { border-bottom: 0; }
 .gallery-location .grow { flex-basis: 180px; }
 #gallery-preview .preview-large { max-height: 48dvh; }
 #library-preview p { user-select: text; }
+.gallery-source { gap: 5px; }
+.gallery-source input, #plan-videos input, #proof-sources input { flex: none; accent-color: var(--plum); }
+.gallery-source .source-entry { min-width: 0; }
+#library-create-plan { font-size: 12px; }
+#proof-choices { max-height: 48vh; overflow: auto; }
+#plan-videos { max-height: 23vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+#plan-videos .check, #proof-sources .check { padding: 7px 10px; overflow-wrap: anywhere; cursor: pointer; }
+#plan-videos .check:hover, #proof-sources .check:hover { background: var(--wash); }
+#plan-videos .check:has(:checked), #proof-sources .check:has(:checked) { background: var(--tint); }
+.plan-start-row { position: sticky; bottom: -16px; background: var(--paper); padding-block: 10px; border-top: 1px solid var(--line-soft); }
 #plan-library { max-height: 26vh; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); }
 #plan-library .check { overflow-wrap: anywhere; padding: 5px; }
 #plan-library .check:hover { background: var(--wash); }

@@ -1,3 +1,4 @@
+import { gallerySources } from '../core/gallery-sources';
 import type { LibraryFile } from '../core/library';
 import { planManager, exportPlan } from './review-plan';
 import type { Session } from './review-plan';
@@ -69,6 +70,7 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
             <button class="btn" id="proof-reset">重置本组</button>
           </div>
           <div class="section-divider"></div>
+          <label class="check" hidden><input id="proof-single" type="checkbox">导出为自定义文件夹</label>
           <label class="field"><span id="proof-label">导出标签</span><input id="proof-tag" maxlength="120" value="my_set" spellcheck="false"></label>
           <div class="row" id="proof-destination" hidden>
             <label class="field grow"><input id="proof-parent" placeholder="保存位置" aria-label="导出父目录"></label>
@@ -77,6 +79,7 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
           <div class="stack small">
             <p class="mono muted" id="proof-path"></p>
             <button class="btn ink wide" id="proof-export">E　导出通过项</button>
+            <button class="btn wide" id="proof-last-export" hidden>打开刚导出的文件夹</button>
             <button class="btn wide" id="proof-crop">用 AI 裁剪通过项</button>
           </div>
         </div>
@@ -93,6 +96,9 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
   const files = query<HTMLInputElement>(root, '#proof-files');
   const directory = query<HTMLInputElement>(root, '#proof-directory');
   const parent = query<HTMLInputElement>(root, '#proof-parent');
+  const single = query<HTMLInputElement>(root, '#proof-single');
+  const folderMode = () => !!session || (desktop && !single.parentElement!.hidden && single.checked);
+  single.onchange = render;
   let session: Session | null = null;
   let animated = false;
   let sets: Batch[] = [];
@@ -142,15 +148,16 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
       ? [item.tier, mark?.decision ?? '待审', item.path.split('/').at(-1)].join('  ·  ') : '等待导入';
     const result = !desktop ? tag.value + '.zip' : yes < target ? 'request/' + tag.value + '/' : 'arch/' + tag.value + '.zip';
     query(root, '#proof-name').title = item?.path ?? '';
-    control('locate').hidden = !session || !item;
+    control('locate').hidden = !item || !session?.entries.has(item.id);
     query(root, '#proof-group-label').textContent = session ? '当前计划' : '分组';
     control('split').parentElement!.hidden = !!session;
-    query(root, '#proof-label').textContent = session ? '导出文件夹名称' : '导出标签';
-    query(root, '#proof-destination').hidden = !session;
-    query(root, '#proof-path').textContent = session
+    single.disabled = busy;
+    query(root, '#proof-label').textContent = folderMode() ? '导出文件夹名称' : '导出标签';
+    query(root, '#proof-destination').hidden = !folderMode();
+    query(root, '#proof-path').textContent = folderMode()
       ? (parent.value.trim() || '选择保存位置') + '\\' + tag.value.trim() + ' · ' + yes + ' 张'
       : result + ' · ' + (projectName(app.project) ?? tag.value) + '_0001…';
-    control('export').textContent = session ? 'E　导出为一个文件夹' : 'E　导出通过项';
+    control('export').textContent = folderMode() ? 'E　导出为一个文件夹' : 'E　导出通过项';
     control('plan').disabled = control('choose').disabled = parent.disabled = busy;
     info.textContent = broken ? '这张图片无法解码，可拒绝或切换下一张。' : !item ? '按组去重，原始文件保留在原处。' :
       !next ? '本组已审完，可回看改判或导出。' :
@@ -232,6 +239,11 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
 
   async function switchGroup(next: Group, plan: Session | null): Promise<void> {
     const saved = await app.storage.imageReview(next);
+    if (next !== group) {
+      control('last-export').hidden = true;
+      single.parentElement!.hidden = !desktop || !!plan || next.scope !== JSON.stringify(['gallery', '', 'gallery']);
+      single.checked = !single.parentElement!.hidden;
+    }
     session = plan;
     parent.value = session ? localStorage.getItem('framesift.output.' + session.plan.id) ?? '' : '';
     group = next;
@@ -300,10 +312,10 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
     sets = [];
     activeIndex = 0;
     groups.replaceChildren(new Option(next.plan.name + ' · ' + next.group.images.length + ' 张', '0'));
-    groups.title = next.plan.directories.join('\n');
+    groups.title = [...(next.plan.sources ?? []).map(s => s.name), ...next.plan.directories].join('\n');
     app.go('review');
   }));
-  control('plan').onclick = () => plan([]);
+  control('plan').onclick = () => plan([], []);
   parent.oninput = render;
   control('locate').onclick = () => {
     const item = current();
@@ -314,33 +326,31 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
     const path = await chooseDesktopDirectory('选择导出父目录');
     if (path) { parent.value = path; render(); }
   });
-  control('start').onclick = () => desktop ? plan([]) : control('folder').click();
+  control('start').onclick = () => desktop ? plan([], []) : control('folder').click();
   function chooseGallery(): void {
     const dialog = createDialog('proof-sources', '从图库选择');
     const content = element('div', 'panel-body stack', '');
     if (desktop) {
-      const linked = button('proof-linked', '勾选图库文件夹，建立终审计划', 'btn plum');
-      linked.onclick = () => { dialog.close(); plan([]); };
+      const linked = button('proof-linked', '从图库分类或文件夹建计划', 'btn');
+      linked.onclick = () => { dialog.close(); plan([], [...selected]); };
       content.append(linked);
     }
     const all = app.state.gallery;
-    const choices = new Map<string, GalleryItem[]>();
-    for (const item of all) {
-      const id = item.source.kind === 'image' ? 'images' : item.source.id;
-      const group = choices.get(id) ?? [];
-      group.push(item);
-      choices.set(id, group);
-    }
+    const choices = new Map(gallerySources(all).map(s => [s.id, s.items]));
     const label = app.project ? '工作区图库' : '本机图库';
-    const send = button('proof-send-local', '快速终审所选图片', 'btn ink');
+    const send = button('proof-send-local', '快速终审所选图片', 'btn');
+    const create = button('proof-create-plan', '用所选分类建计划', 'btn plum');
+    create.hidden = !desktop;
+    create.onclick = () => { dialog.close(); plan([], [...selected]); };
     const list = element('div', 'stack small', '');
+    list.id = 'proof-choices';
     const selected = new Set<string>();
     const select = button('proof-select-all', '全选', 'table-link');
     const header = element('div', 'row spaced', '');
     header.append(element('strong', '', label + ' · ' + all.length + ' 张'), select);
     function update(): void {
       select.textContent = selected.size === choices.size && selected.size ? '取消全选' : '全选';
-      send.disabled = !selected.size;
+      create.disabled = send.disabled = !selected.size;
       send.textContent = '快速终审 · ' + [...selected].reduce((n, id) => n + choices.get(id)!.length, 0) + ' 张';
     }
     [...choices].forEach(([id, items], index) => {
@@ -372,7 +382,9 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
       dialog.close();
       run(app, () => fromGallery([...selected].flatMap(id => choices.get(id)!)));
     };
-    content.append(header, list, send);
+    const actions = element('div', 'row wrap', '');
+    actions.append(create, send);
+    content.append(header, list, actions);
     dialog.append(content);
     dialog.onclose = () => dialog.remove();
     dialog.showModal();
@@ -497,18 +509,25 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
     if (group) await app.storage.checkReview(group);
     const passed = approved();
     info.textContent = '正在导出通过项…';
-    if (session && !parent.value.trim()) {
+    if (folderMode() && !parent.value.trim()) {
       const chosen = await chooseDesktopDirectory('选择导出父目录');
       if (!chosen) return;
       parent.value = chosen;
     }
-    const path = session ? await exportPlan(session, passed, marks, tag.value, parent.value.trim())
+    const path = folderMode() ? await exportPlan(session, passed, marks, tag.value, parent.value.trim(),
+      (done, total) => { info.textContent = `正在导出 ${done} / ${total} 张…`; })
       : await exportImages(tag.value, passed, marks, projectName(app.project));
     if (session) localStorage.setItem('framesift.output.' + session.plan.id, parent.value.trim());
+    if (folderMode() && path) {
+      const target = control('last-export');
+      target.hidden = false;
+      target.title = path;
+      target.onclick = () => run(app, () => native<void>('workspace_open', { directory: path, child: '' }));
+    }
     if (!path) return app.notice('已取消终审导出', 'info');
     if (!desktop) return app.notice('已请求下载 ' + path, 'ok');
     const open = button('proof-reveal', '打开所在文件夹', 'btn');
-    const directory = !session && passed.length >= target ? path.slice(0, path.lastIndexOf('\\')) : path;
+    const directory = !folderMode() && passed.length >= target ? path.slice(0, path.lastIndexOf('\\')) : path;
     open.onclick = () => run(app, () => native<void>('workspace_open', { directory, child: '' }));
     app.notice('已导出 ' + passed.length + ' 张图片及可用的配对文本\n' + path, 'ok', open);
   }));
