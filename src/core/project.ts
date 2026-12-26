@@ -115,7 +115,15 @@ export async function openProject(workspace: Root, create: boolean) {
       return role.id;
     },
     deleteRole: (id: string) => change(async current => ({ ...current, roles: current.roles.filter(r => r.id !== id) })),
-    deleteGallery: (id: string) => change(async current => ({ ...current, gallery: current.gallery.filter(i => i.id !== id) })),
+    async removeImages(ids: ReadonlySet<string>): Promise<() => Promise<void>> {
+      const removed = manifest.gallery.filter(item => ids.has(item.id));
+      if (removed.length !== ids.size) throw new Error('图库已变化，请刷新后重选。');
+      await change(async current => ({ ...current, gallery: current.gallery.filter(item => !ids.has(item.id)) }));
+      return () => change(async current => {
+        if (current.gallery.some(item => ids.has(item.id))) throw new Error('工作区已有同 ID 图片，已停止恢复。');
+        return { ...current, gallery: [...current.gallery, ...removed] };
+      });
+    },
   };
 }
 

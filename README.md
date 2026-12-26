@@ -53,6 +53,12 @@
 
 ---
 
+## 1.4.4 · Gallery selection and batch removal
+
+Select image checkboxes and use `Shift` to extend a range. Loading more preserves selection. Select loaded items or use `Ctrl+A` for all pages in the current filter. Changing filters, sources or pages outside Gallery clears image selection. Sidebar category checkboxes are for review plans.
+
+Quick review, AI crop and gallery exports use the selected images when present. Press `Esc` to clear or `Delete` to inspect the confirmation list. Local gallery deletion and project index removal support batch undo while the notification is open. Project images remain on disk. Windows linked folders send confirmed images to the system Recycle Bin and retain their matching TXT files. Browser folder links do not support disk deletion.
+
 ## 1.4.3 · Resume, revisit and share a review plan
 
 Resume the latest plan from the review page. Edit a private plan to add video categories, change folders or rename it. Refresh to include newly available items. Matching images retain their marks. Search the thumbnail overview by filename, path or decision and click a crop preview to revisit the original.

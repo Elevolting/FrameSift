@@ -1,8 +1,8 @@
-import { captionKey, fileInputs, image } from './image-review';
+import { fileInputs, image } from './image-review';
 import type { InputImage } from './image-review';
 import { native } from './runtime';
 
-export interface LibraryFile { path: string; folder?: string; load: () => Promise<InputImage> }
+export interface LibraryFile { path: string; stamp?: string; folder?: string; load: () => Promise<InputImage> }
 export interface Library { directory: string; files: LibraryFile[] }
 
 const key = 'framesift.library.folders.v1';
@@ -24,17 +24,17 @@ export function browserLibrary(files: File[]): Library {
 }
 
 export async function desktopLibrary(directory: string): Promise<Library> {
-  const paths = await native<string[]>('library_list', { directory });
-  if (!Array.isArray(paths) || paths.some(path => typeof path !== 'string')) throw new Error('图片目录清单无效');
-  const names = new Set(paths.map(path => path.toLowerCase()));
+  const files = await native<{ key: string; id: string; caption: boolean }[]>('library_list', { directory });
+  if (!Array.isArray(files) || files.some(f => !f || typeof f.key !== 'string' || !image.test(f.key)
+    || !/^[a-f0-9]{64}$/.test(f.id) || typeof f.caption !== 'boolean')) throw new Error('图片目录清单无效');
   const folder = directory.split(/[\\/]/).at(-1) || 'images';
-  const files = paths.filter(path => image.test(path)).sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }));
-  return { directory, files: files.map(path => ({
-    path, folder,
+  const sorter = new Intl.Collator('zh-CN', { numeric: true });
+  return { directory, files: files.sort((a, b) => sorter.compare(a.key, b.key)).map(({ key: path, id, caption: paired }) => ({
+    path, folder, stamp: id,
     async load() {
-      const read = async (caption: boolean) => new Blob([await native<ArrayBuffer>('library_read', { directory, key: path, caption })]);
+      const read = async (caption: boolean) => new Blob([await native<ArrayBuffer>('library_read', { directory, key: path, caption, expected: id })]);
       const blob = await read(false);
-      const caption = names.has(captionKey(path)) ? await read(true) : null;
+      const caption = paired ? await read(true) : null;
       return { path: folder + '/' + path, folder, blob, ...(caption ? { caption } : {}) };
     },
   })) };

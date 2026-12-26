@@ -305,7 +305,20 @@ tbody tr:last-child td { border-bottom: 0; }
 .gallery-toolbar { flex-wrap: wrap; }
 .gallery-toolbar select { min-width: 125px; max-width: 280px; }
 .gallery-pagination { justify-content: center; }
-.gallery-card { display: inline-block; width: 100%; border: 1px solid var(--line); border-radius: 7px; break-inside: avoid; overflow: clip; margin-block-end: 16px; }
+.batch-bar { position: sticky; top: 65px; z-index: 3; padding: 9px 16px; background: var(--paper); border-bottom: 1px solid var(--line-soft); font-size: 12px; }
+.batch-bar:has(.batch-remove:enabled) { background: var(--tint); }
+.batch-bar .btn { min-height: 30px; font-size: 12px; }
+.batch-bar .grow { text-align: right; }
+.batch-remove { color: var(--danger); border-color: #dab5be; }
+.batch-remove:enabled { background: var(--danger); border-color: var(--danger); color: white; }
+.btn.batch-remove:enabled:hover { background: #801b32; border-color: #801b32; }
+.batch-box { position: absolute; left: 8px; top: 8px; z-index: 1; padding: 5px; display: grid; background: #fffffff0; border-radius: 6px; box-shadow: 0 1px 5px #0003; cursor: pointer; }
+.batch-box input { margin: 0; width: 17px; height: 17px; accent-color: var(--plum); cursor: pointer; }
+.gallery-card:has(.batch-box input:checked) { outline: 2px solid var(--plum); outline-offset: -2px; background: var(--tint); }
+.batch-targets { margin: 0 16px 12px; padding: 10px 12px 10px 36px; max-height: 40vh; overflow: auto; background: var(--wash); overflow-wrap: anywhere; font-size: 13px; user-select: text; }
+.batch-targets li { padding-block: 3px; }
+@media (max-width: 820px) { .batch-bar { top: 59px; } .batch-bar .grow { display: none; } }
+.gallery-card { position: relative; display: inline-block; width: 100%; border: 1px solid var(--line); border-radius: 7px; break-inside: avoid; overflow: clip; margin-block-end: 16px; }
 .gallery-image-button { display: block; width: 100%; border: 0; padding: 0; background: var(--wash); }
 .gallery-image-button img { width: 100%; height: auto; }
 .gallery-image-button:focus-visible { outline-offset: -3px; }

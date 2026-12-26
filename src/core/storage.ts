@@ -148,13 +148,14 @@ export async function createStorage(project: Project | null) {
     });
   }
 
-  function writeGallery(items: readonly GalleryItem[]): Promise<void> {
+  function updateGallery(update: (store: IDBObjectStore) => void): Promise<void> {
     return new Promise((resolve, reject) => {
       const transaction = db.transaction('gallery', 'readwrite');
       const store = transaction.objectStore('gallery');
-      for (const item of items) store.put(item);
+      try { update(store); }
+      catch (error) { transaction.abort(); throw error; }
       transaction.oncomplete = () => resolve();
-      transaction.onabort = () => reject(transaction.error ?? new Error('图库写入事务已中止'));
+      transaction.onabort = () => reject(transaction.error ?? new Error('图库内容已变化，整批操作未执行，请刷新后重新选择。'));
     });
   }
 
@@ -166,8 +167,24 @@ export async function createStorage(project: Project | null) {
     deleteRole: (id: string) => project ? project.deleteRole(id) : transact('roles', 'readwrite', store => store.delete(id)),
     getGallery: () => project ? project.getGallery() : transact<GalleryItem[]>('gallery', 'readonly', store => store.getAll()),
     writeGallery: (items: readonly GalleryItem[], folder: 'captures' | 'gallery') =>
-      project ? project.store(items, folder) : writeGallery(items),
-    deleteGallery: (id: string) => project ? project.deleteGallery(id) : transact('gallery', 'readwrite', store => store.delete(id)),
+      project ? project.store(items, folder) : updateGallery(store => { for (const item of items) store.put(item); }),
+    async removeImages(items: readonly GalleryItem[]): Promise<() => Promise<void>> {
+      if (project) return project.removeImages(new Set(items.map(item => item.id)));
+      await updateGallery(store => {
+        for (const item of items) {
+          const read: IDBRequest<GalleryItem | undefined> = store.get(item.id);
+          read.onsuccess = () => {
+            const current = read.result;
+            if (!current || current.createdAt !== item.createdAt || current.png.size !== item.png.size) {
+              store.transaction.abort();
+              return;
+            }
+            store.delete(item.id);
+          };
+        }
+      });
+      return () => updateGallery(store => { for (const item of items) store.add(item); });
+    },
     output: (name: string) => transact<Directory | undefined>('files', 'readonly', store => store.get('output:' + name)),
     setOutput: (name: string, dir: Directory) => transact('files', 'readwrite', store => store.put(dir, 'output:' + name)),
     resetOutput: (name: string) => transact('files', 'readwrite', store => store.delete('output:' + name)),

@@ -141,21 +141,62 @@ pub(crate) fn gallery_recycle(directory: PathBuf, key: String, hash: String) -> 
     if digest(&read_image(regular(&actual)?, &key)?) != hash {
         return Err("图片内容已改变，请刷新后确认".into());
     }
+    check_removable(&actual)?;
+    recycle(&[directory.join(key.replace('/', std::path::MAIN_SEPARATOR_STR))])
+}
+
+fn check_removable(actual: &Path) -> Result<(), String> {
+    if actual
+        .components()
+        .any(|part| part.as_os_str().eq_ignore_ascii_case(".framesift-plans"))
+    {
+        return Err("MCP 共享计划中的图片不能从外置图库删除".into());
+    }
     let parent = actual.parent().ok_or("缺少图片目录")?;
     if let Some(base) = parent.parent() {
         if base.join("project.json").is_file()
-            && ["gallery", "captures", "references"]
-                .iter()
-                .any(|p| parent.ends_with(p))
+            && ["gallery", "captures", "references"].iter().any(|p| {
+                parent
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(p))
+            })
         {
             return Err("工作区管理的图片请使用「移出图库」，避免破坏项目索引".into());
         }
     }
-    recycle(&directory.join(key.replace('/', std::path::MAIN_SEPARATOR_STR)))
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct Selection {
+    key: String,
+    id: String,
+}
+
+#[tauri::command]
+pub(crate) fn gallery_recycle_many(
+    directory: PathBuf,
+    items: Vec<Selection>,
+) -> Result<(), String> {
+    if items.is_empty() {
+        return Err("未选择图片".into());
+    }
+    let mut paths = Vec::with_capacity(items.len());
+    let mut seen = std::collections::HashSet::new();
+    for item in items {
+        let path = library::resolve(&directory, &item.key)?;
+        check_removable(&path)?;
+        crate::plan::verify(&path, &item.id)?;
+        if !seen.insert(path) {
+            return Err("存在重复路径，请重新选择".into());
+        }
+        paths.push(directory.join(item.key.replace('/', std::path::MAIN_SEPARATOR_STR)));
+    }
+    recycle(&paths)
 }
 
 #[cfg(windows)]
-fn recycle(path: &Path) -> Result<(), String> {
+fn recycle(paths: &[PathBuf]) -> Result<(), String> {
     use windows::{
         core::{Result as WinResult, HSTRING},
         Win32::{
@@ -170,7 +211,7 @@ fn recycle(path: &Path) -> Result<(), String> {
             },
         },
     };
-    if !matches!(path.components().next(),Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(),std::path::Prefix::Disk(_)))
+    if paths.iter().any(|path| !matches!(path.components().next(),Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(),std::path::Prefix::Disk(_))))
     {
         return Err("仅支持本地磁盘回收站".into());
     }
@@ -190,31 +231,61 @@ fn recycle(path: &Path) -> Result<(), String> {
                     | FOF_SILENT
                     | FOF_NOERRORUI,
             )?;
-            let item: IShellItem =
-                SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None)?;
-            operation.DeleteItem(&item, None)?;
+            for path in paths {
+                let item: IShellItem =
+                    SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None)?;
+                operation.DeleteItem(&item, None)?;
+            }
             operation.PerformOperations()?;
             Ok(operation.GetAnyOperationsAborted()?.as_bool())
         })();
         CoUninitialize();
         task
     };
-    if result.map_err(|e| format!("无法移入回收站：{e}"))?
-        || path.try_exists().map_err(|e| e.to_string())?
-    {
-        return Err("回收操作未完成，请检查文件是否被占用".into());
+    if result.map_err(|e| format!("无法移入回收站：{e}"))? {
+        return Err("回收操作中止，部分图片可能已移入回收站，请刷新目录核对".into());
+    }
+    for path in paths {
+        if path.try_exists().map_err(|e| e.to_string())? {
+            return Err(format!(
+                "部分图片未回收，请刷新并检查文件是否被占用：{}",
+                path.display()
+            ));
+        }
     }
     Ok(())
 }
 
 #[cfg(not(windows))]
-fn recycle(_path: &Path) -> Result<(), String> {
+fn recycle(_paths: &[PathBuf]) -> Result<(), String> {
     Err("回收站功能仅支持 Windows".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn batch_rejects_stale_selection_before_touching_other_images() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let png = include_bytes!("../icons/icon.png");
+        for name in ["a.png", "b.png"] {
+            fs::write(dir.join(name), png).unwrap();
+        }
+        let selection = crate::plan::entries_in(vec![dir.into()])
+            .unwrap()
+            .into_iter()
+            .map(|entry| Selection {
+                key: entry.key,
+                id: entry.id,
+            })
+            .collect();
+        fs::write(dir.join("b.png"), b"changed").unwrap();
+        assert!(gallery_recycle_many(dir.into(), selection).is_err());
+        assert!(dir.join("a.png").is_file());
+        assert!(dir.join("b.png").is_file());
+    }
+
     #[test]
     fn gallery_matches_content_and_timestamp_and_skips_missing_copies() {
         let dir = tempfile::tempdir().unwrap();
