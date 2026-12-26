@@ -10,12 +10,18 @@ import { native } from '../core/runtime';
 import { button, createDialog, element, query, run } from './common';
 import type { App } from './common';
 
-export interface Plan { sharedWorkspace?: string; id: string; name: string; directories: string[]; sources?: Category[] }
+export interface PickedImages { ids: string[]; files: Entry[] }
+export interface Plan { picked?: PickedImages; sharedWorkspace?: string; id: string; name: string; directories: string[]; sources?: Category[] }
 export interface Entry { directory: string; key: string; id: string; caption: boolean }
 export interface Session { plan: Plan; group: Group; entries: Map<string, Entry> }
 
 function validPaths(paths: string[]): boolean {
   return Array.isArray(paths) && paths.every(path => typeof path === 'string' && path.length > 0);
+}
+
+function validEntry(entry: Entry): boolean {
+  return !!entry && typeof entry.directory === 'string' && typeof entry.key === 'string'
+    && typeof entry.caption === 'boolean' && /^[a-f0-9]{64}$/.test(entry.id);
 }
 
 function recent(key: string): Plan[] {
@@ -24,7 +30,9 @@ function recent(key: string): Plan[] {
     || !validPaths(p.directories) || (p.sources !== undefined && (!Array.isArray(p.sources) ||
       p.sources.some(s => !s || typeof s.id !== 'string' || typeof s.name !== 'string')))
     || (p.sharedWorkspace !== undefined && typeof p.sharedWorkspace !== 'string')
-    || (!p.directories.length && !p.sources?.length && !p.sharedWorkspace))) throw new Error('本机终审计划列表格式无效');
+    || (p.picked !== undefined && (!p.picked || !validPaths(p.picked.ids) || !Array.isArray(p.picked.files)
+      || !p.picked.files.every(validEntry) || !p.picked.ids.length && !p.picked.files.length))
+    || (!p.directories.length && !p.sources?.length && !p.sharedWorkspace && !p.picked))) throw new Error('本机终审计划列表格式无效');
   return plans;
 }
 
@@ -68,21 +76,30 @@ export function rememberPlan(app: App, plan: Plan): void {
 export async function prepare(plan: Plan, app: App): Promise<Session> {
   if (plan.sharedWorkspace) return readShared(plan.sharedWorkspace, plan.id);
   const entries = plan.directories.length ? await native<Entry[]>('plan_list', { directories: plan.directories }) : [];
-  if (!Array.isArray(entries) || entries.some(e => !e || typeof e.directory !== 'string' ||
-    typeof e.key !== 'string' || typeof e.caption !== 'boolean' || !/^[a-f0-9]{64}$/.test(e.id))) throw new Error('终审计划文件列表无效');
+  if (!Array.isArray(entries) || !entries.every(validEntry)) throw new Error('终审计划文件列表无效');
+  const existing = new Set(entries.map(entry => entry.id));
+  for (const entry of plan.picked?.files ?? []) {
+    if (existing.has(entry.id)) continue;
+    existing.add(entry.id);
+    entries.push(entry);
+  }
   const images = entries.map(entry => diskImage(entry, entry.id, plan.name));
   const categories = new Map(gallerySources(app.state.gallery).map(s => [s.id, s]));
+  const wanted = new Set(plan.picked?.ids ?? []);
+  const selected = new Map(app.state.gallery.filter(item => wanted.has(item.id)).map(item => [item.id, item]));
+  if (selected.size !== wanted.size) throw new Error('所选图库图片已移除，请恢复图片或修改计划来源。');
   const local: Picture[] = [];
   for (const source of plan.sources ?? []) {
     const category = categories.get(source.id);
     if (!category) throw new Error('图库中已找不到分类「' + source.name + '」，请恢复来源后继续。');
-    for (const item of [...category.items].sort((a, b) => a.time - b.time || a.createdAt - b.createdAt)) {
-      const caption = normalizeCaption(item.trigger, item.caption);
-      const signature = JSON.stringify([item.id, item.createdAt, caption, await digest(await item.png.arrayBuffer())]);
-      const id = await digest(new TextEncoder().encode(signature).buffer);
-      local.push({ id, path: frameStem(item) + '.png', tag: plan.name, tier: '导入', animated: false,
-        read: async () => item.png, ...(caption ? { caption: new Blob([caption], { type: 'text/plain' }) } : {}) });
-    }
+    for (const item of [...category.items].sort((a, b) => a.time - b.time || a.createdAt - b.createdAt)) selected.set(item.id, item);
+  }
+  for (const item of selected.values()) {
+    const caption = normalizeCaption(item.trigger, item.caption);
+    const signature = JSON.stringify([item.id, item.createdAt, caption, await digest(await item.png.arrayBuffer())]);
+    const id = await digest(new TextEncoder().encode(signature).buffer);
+    local.push({ id, path: frameStem(item) + '.png', tag: plan.name, tier: '导入', animated: false,
+      read: async () => item.png, ...(caption ? { caption: new Blob([caption], { type: 'text/plain' }) } : {}) });
   }
   if (!local.length && !images.length) throw new Error('所选来源没有可审核的图片');
   const scope = 'plan:' + plan.id;
@@ -98,6 +115,8 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
       <label class="field">工作计划<select id="plan-recent"></select></label>
       <label class="check" hidden><input id="plan-edit" type="checkbox">修改计划名称和来源，保留已有图片的审核进度</label>
       <label class="field">计划名称<input id="plan-name" maxlength="90" placeholder="例如，第一轮精选"></label>
+      <div class="row spaced source-line" id="plan-picked" hidden><strong id="plan-picked-count"></strong>
+        <button class="table-link" id="plan-picked-clear">移除这批</button></div>
       <div class="stack small" id="plan-gallery">
         <div class="row spaced"><strong>${app.project ? '工作区图库' : '本机图库'} · 视频与图片</strong>
           <button class="table-link" id="plan-all">全选</button></div>
@@ -128,6 +147,9 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   const add = field<HTMLButtonElement>('add');
   const append = field<HTMLButtonElement>('append');
   const close = field<HTMLButtonElement>('close');
+  let picked: PickedImages | undefined;
+  const clearPicked = field<HTMLButtonElement>('picked-clear');
+  clearPicked.onclick = () => { picked = undefined; render(); };
   let paths: string[] = [];
   let sources: Category[] = [];
   let categories = gallerySources(app.state.gallery);
@@ -235,13 +257,19 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
       check.parentElement!.hidden = existing && !check.checked;
     }
     const count = categories.reduce((n, s) => n + (ids.has(s.id) ? s.items.length : 0), 0);
-    field('summary').textContent = `图库 ${sources.length} 类 · ${count} 张　文件夹 ${paths.length} 个`;
+    const n = picked ? picked.ids.length + picked.files.length : 0;
+    field('picked').hidden = !n;
+    field('picked-count').textContent = `已选 ${n} 张图片 · 仅加入选中项，可另加分类和目录`;
+    clearPicked.hidden = existing;
+    clearPicked.disabled = working;
+    field('summary').textContent = n ? `选中 ${n} 张 · 另选 ${sources.length} 类、${paths.length} 个目录`
+      : `图库 ${sources.length} 类 · ${count} 张　文件夹 ${paths.length} 个`;
     for (const check of field('library').querySelectorAll('input')) {
       check.disabled = working || existing;
       check.checked = paths.some(p => p.toLowerCase() === check.value.toLowerCase());
     }
     name.disabled = add.disabled = input.disabled = append.disabled = existing || working;
-    start.disabled = working || !name.value.trim() || (!existing && !sources.length && !paths.length && !input.value.trim());
+    start.disabled = working || !name.value.trim() || (!existing && !n && !sources.length && !paths.length && !input.value.trim());
     start.textContent = existing ? '继续终审' : edit.checked ? '更新并继续终审' : '开始终审';
     const shared = saved.find(p => p.id === select.value)?.sharedWorkspace;
     if (shared) {
@@ -263,6 +291,7 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   function choose(): void {
     edit.checked = false;
     const plan = saved.find(p => p.id === select.value);
+    picked = plan?.picked;
     paths = plan?.directories ?? [];
     sources = plan?.sources ?? [];
     input.value = info.textContent = '';
@@ -290,7 +319,7 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   start.onclick = () => run(app, async () => {
     if ((!select.value || edit.checked) && input.value.trim()) include([input.value]);
     const existing = saved.find(p => p.id === select.value);
-    const plan = existing && !edit.checked ? existing : { id: existing?.id ?? crypto.randomUUID(), name: name.value.trim(), directories: paths, sources };
+    const plan = existing && !edit.checked ? existing : { id: existing?.id ?? crypto.randomUUID(), name: name.value.trim(), directories: paths, sources, ...(picked ? { picked } : {}) };
     working = true;
     render();
     info.textContent = '正在读取图片清单…';
@@ -307,24 +336,29 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
     }
   });
 
-  function openPlan(initial: string[], ids: string[], editing: string): void {
+  function openPlan(initial: string[], ids: string[], editing: string, picks: PickedImages | undefined): void {
     videoChoices();
     libraryChoices();
     saved = recent(key);
-    select.replaceChildren(new Option('新建计划', ''), ...saved.map(p => new Option(p.sharedWorkspace ? p.name + ' · MCP 共享' : p.name + ' · ' + (p.sources?.length ?? 0) + ' 类 / ' + p.directories.length + ' 个目录', p.id)));
+    select.replaceChildren(new Option('新建计划', ''), ...saved.map(p => new Option(p.sharedWorkspace ? p.name + ' · MCP 共享' : p.picked ? p.name + ' · 已选图片' : p.name + ' · ' + (p.sources?.length ?? 0) + ' 类 / ' + p.directories.length + ' 个目录', p.id)));
     select.value = editing;
     choose();
     if (editing) {
       edit.checked = true;
       render();
     } else {
+      picked = picks;
       sources = categories.filter(s => ids.includes(s.id)).map(({ id, name }) => ({ id, name }));
       include(initial);
     }
     dialog.showModal();
     dialog.scrollTop = 0;
   }
-  return { create: (paths: string[], ids: string[]) => openPlan(paths, ids, ''), edit: (id: string) => openPlan([], [], id) };
+  return {
+    create: (paths: string[], ids: string[]) => openPlan(paths, ids, '', undefined),
+    fromSelection: (picks: PickedImages) => openPlan([], [], '', picks),
+    edit: (id: string) => openPlan([], [], id, undefined),
+  };
 }
 
 export async function exportPlan(session: Session | null, approved: Picture[], marks: Decisions, name: string, directory: string,

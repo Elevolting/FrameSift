@@ -614,5 +614,5 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
     return true;
   }
   render();
-  return { plan, fromGallery, fromFolder, shortcut, busy: () => busy };
+  return { plan, pickedPlan: manager.fromSelection, fromGallery, fromFolder, shortcut, busy: () => busy };
 }
