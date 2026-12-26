@@ -107,7 +107,7 @@ function readReview(db: IDBDatabase, group: Group): Promise<{ marks: Decisions; 
     const label: IDBRequest<string | undefined> = store.get('proof-label:' + group.scope + group.key);
     const marks: Decisions = {};
     const labels = new Set<string>();
-    for (const { id } of group.images) {
+    for (const { id, legacy } of group.images) {
       const key = markKey(group.scope, id);
       const request: IDBRequest<SavedMark | undefined> = store.get(key);
       request.onsuccess = () => {
@@ -115,6 +115,14 @@ function readReview(db: IDBDatabase, group: Group): Promise<{ marks: Decisions; 
         if (entry?.mark) {
           marks[id] = entry.mark;
           labels.add(entry.label);
+        } else if (!entry && legacy && legacy!==id) {
+          const old:IDBRequest<SavedMark|undefined>=store.get(markKey(group.scope,legacy));
+          old.onsuccess=()=>{
+            if(!old.result?.mark) return;
+            marks[id]=old.result.mark;
+            labels.add(old.result.label);
+            store.put(old.result,key);
+          };
         } else if (!entry && previous.result?.[id]) {
           // Import an exact development-build batch once. Reset markers take precedence.
           marks[id] = previous.result[id];
@@ -159,7 +167,15 @@ export async function createStorage(project: Project | null) {
     });
   }
 
+  const metadataKey='asset-labels:';
   return {
+    labels: () => transact<{id:string;data:string}[]>('files','readonly',store=>store.getAll(IDBKeyRange.bound(metadataKey,metadataKey+'\uffff'))),
+    storeLabels: (items:readonly {id:string;data:string}[]) => transact('files','readwrite',store=>{
+      for (const item of items) store.put(item,metadataKey+item.id);
+      return store.count();
+    }),
+    readPlanList:()=>transact<string|undefined>('files','readonly',store=>store.get('gallery-plan-list')),
+    writePlanList:(data:string)=>transact('files','readwrite',store=>store.put(data,'gallery-plan-list')),
     projects: () => transact<Projects | undefined>('files', 'readonly', store => store.get('projects')),
     setProjects: (list: Projects) => transact('files', 'readwrite', store => store.put(list, 'projects')),
     getRoles: () => project ? project.getRoles() : transact<Role[]>('roles', 'readonly', store => store.getAll()),

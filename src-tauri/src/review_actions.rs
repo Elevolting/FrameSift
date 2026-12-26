@@ -182,7 +182,7 @@ fn summary(session: &str, group: &Group, progress: &Progress) -> Value {
     let optional = accepted >= review::TARGET && next.is_some_and(|p| p.tier == Tier::Reserve);
     json!({"session":session,"tag":group.tag,"export_tag":label(group,progress),"revision":progress.revision,
         "total":group.pictures.len(),"duplicates":group.duplicates,"accepted":accepted,"rejected":rejected,
-        "pending":group.pictures.len()-accepted-rejected,"reserve_optional":optional,
+        "pending":count(Decision::Pending),"flagged":group.pictures.len()-accepted-rejected-count(Decision::Pending),"reserve_optional":optional,
         "next":next.map(|item|describe(progress,item))})
 }
 
@@ -252,6 +252,7 @@ impl Sessions {
         let session = sessions
             .get_mut(id)
             .ok_or("审核会话已失效，请重新调用 review_open")?;
+        crate::shared_plan::check_queue(&session.group)?;
         let p = state::read(&session.group.workspace, &session.group.scope)?;
         if p.revision != session.last_revision {
             session.undo.clear();

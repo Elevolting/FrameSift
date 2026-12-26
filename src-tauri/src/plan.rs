@@ -19,6 +19,12 @@ pub(crate) struct Entry {
     pub key: String,
     pub id: String,
     pub caption: bool,
+    #[serde(default)]
+    pub asset: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub review: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +46,83 @@ fn stamp(path: &Path) -> Result<String, String> {
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?;
     Ok(format!("{}-{}", meta.len(), time.as_nanos()))
+}
+
+#[cfg(windows)]
+fn file_key(path: &Path) -> Result<String, String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let file = regular(path)?;
+    let mut meta = BY_HANDLE_FILE_INFORMATION::default();
+    // The file owns a live handle and meta is a writable, correctly sized buffer.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut meta) } == 0 {
+        return Err(format!(
+            "获取文件标识失败 {}：{}",
+            path.display(),
+            std::io::Error::last_os_error()
+        ));
+    }
+    let created = meta.ftCreationTime;
+    let key = format!(
+        "{}:{}:{}:{}:{}",
+        meta.dwVolumeSerialNumber,
+        meta.nFileIndexHigh,
+        meta.nFileIndexLow,
+        created.dwHighDateTime,
+        created.dwLowDateTime
+    );
+    if meta.nNumberOfLinks > 1 || (meta.nFileIndexHigh == 0 && meta.nFileIndexLow == 0) {
+        return Ok(digest(format!("{key}:{}", path.display()).as_bytes()));
+    }
+    Ok(digest(key.as_bytes()))
+}
+
+#[cfg(not(windows))]
+fn file_key(path: &Path) -> Result<String, String> {
+    Ok(digest(path.as_os_str().as_encoded_bytes()))
+}
+
+pub(crate) fn describe(path: &Path, directory: PathBuf, key: String) -> Result<Entry, String> {
+    let asset = file_key(path)?;
+    let version = digest(format!("{asset}:{}", stamp(path)?).as_bytes());
+    let (id, caption) = identity(path)?;
+    Ok(Entry {
+        directory,
+        key,
+        id,
+        caption,
+        asset,
+        version,
+        review: None,
+    })
+}
+
+pub(crate) fn entry(directory: PathBuf, key: String) -> Result<Entry, String> {
+    let path = library::resolve(&directory, &key)?;
+    describe(&path, directory, key)
+}
+
+#[tauri::command]
+pub(crate) async fn refresh_entries(files: Vec<Entry>) -> Result<Vec<Entry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        files
+            .into_iter()
+            .map(|f| {
+                let mut current = entry(f.directory, f.key)?;
+                if f.version.is_empty() && current.id != f.id {
+                    return Err(format!("旧计划来源已变更，请重新关联：{}", current.key));
+                }
+                if f.version == current.version || f.id == current.id {
+                    current.review = f.review.or(Some(f.id));
+                }
+                Ok(current)
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn identity(path: &Path) -> Result<(String, bool), String> {
@@ -87,13 +170,7 @@ pub(crate) fn entries_for(
         if !seen.insert(path.clone()) {
             continue;
         }
-        let (id, caption) = identity(&path)?;
-        entries.push(Entry {
-            directory: directory.clone(),
-            key,
-            id,
-            caption,
-        });
+        entries.push(describe(&path, directory.clone(), key)?);
     }
     Ok(entries)
 }
@@ -213,12 +290,45 @@ pub(crate) fn export(
         }
         verify(&path, &entry.id)?;
     }
-    if let Some(check) = check {
+    if let Some(check) = &check {
         let current = crate::review_state::read(&check.workspace, &check.scope)?;
         crate::review_state::check_revision(&current, check.revision)?;
     }
     fs::rename(temp.path(), &target).map_err(|e| format!("写入 {} 失败：{e}", target.display()))?;
+    if let Some(check) = check {
+        let data = crate::paths::workspace_resolve(check.workspace, false)?;
+        let base = workspace::root(&data)?;
+        let history = workspace::folder(&base, "image-review")?
+            .join(format!("export-{}.json", uuid::Uuid::new_v4()));
+        let record = serde_json::json!({"scope":check.scope,"path":directory,"count":used.len(),"revision":check.revision,"time":std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e|e.to_string())?.as_secs()});
+        write(
+            &history,
+            &serde_json::to_vec(&record).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("已完成导出，但保存记录失败：{e}"))?;
+    }
     Ok(directory)
+}
+
+pub fn history(workspace: PathBuf) -> Result<serde_json::Value, String> {
+    let data = crate::paths::workspace_resolve(workspace, false)?;
+    let base = workspace::root(&data)?;
+    let mut rows = Vec::<serde_json::Value>::new();
+    if base.join("image-review").is_dir() {
+        let dir = workspace::folder(&base, "image-review")?;
+        for row in fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let row = row.map_err(|e| e.to_string())?;
+            let name = row.file_name();
+            let key = name.to_string_lossy();
+            if key.starts_with("export-") && key.ends_with(".json") {
+                rows.push(
+                    serde_json::from_reader(regular(&row.path())?).map_err(|e| e.to_string())?,
+                );
+            }
+        }
+    }
+    rows.sort_by_key(|r| std::cmp::Reverse(r["time"].as_u64()));
+    Ok(serde_json::json!({"exports":rows}))
 }
 
 // Keep each in-flight export private until every selected image and sidecar is ready.

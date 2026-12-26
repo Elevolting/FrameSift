@@ -9,7 +9,7 @@ export function reviewGrid(jump: (item: Picture) => void) {
     <div class="row wrap">
       <label class="field grow">按文件名或路径查找<input id="overview-find" type="search"></label>
       <label class="field">审核状态<select id="overview-filter"><option value="">全部图片</option>
-        <option>待审</option><option>通过</option><option>拒绝</option></select></label>
+        <option>待审</option><option>通过</option><option>拒绝</option><option>待定</option><option>修图</option><option>重裁</option><option>重标</option><option>疑似重复</option></select></label>
       <span id="overview-count" class="mono"></span>
     </div>
     <div id="overview-list"></div>

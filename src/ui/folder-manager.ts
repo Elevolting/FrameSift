@@ -1,6 +1,7 @@
+import { relocatePlans } from './review-plan';
 import { native } from '../core/runtime';
 import { button, createDialog, element, query, run } from './common';
-import { actions, requestName } from './gallery-actions';
+import { actions, requestName, recycled } from './gallery-actions';
 import { folderUndo } from './gallery-folders';
 import type { App } from './common';
 import type { Desk } from './gallery-desk';
@@ -56,7 +57,14 @@ export function folderManager(app:App,root:HTMLElement,desk:Desk,nav:Navigator) 
     for (const control of bar.querySelectorAll('button')) control.disabled = running;
     btn('unlink').disabled = running || [...checked].some(p=>!nav.roots().includes(p));
     btn('rename').hidden = checked.size!==1;
+    const hidden=[...checked].filter(path=>!visible.has(path)).length;
     btn('plan').textContent = '建计划 · ' + checked.size;
+    btn('recycle').textContent='回收 '+(checked.size-hidden)+' 个可见目录';
+    btn('recycle').disabled=running || hidden>0 || !checked.size;
+    btn('unlink').disabled ||= hidden>0;
+    btn('rename').disabled ||= hidden>0;
+    btn('hidden').hidden=!hidden;
+    btn('hidden').textContent='清除隐藏选择 · '+hidden;
   }
   function clear():void {checked.clear();anchor='';update();}
   async function work(task: (rows:string[])=>Promise<void>):Promise<void>{
@@ -68,6 +76,7 @@ export function folderManager(app:App,root:HTMLElement,desk:Desk,nav:Navigator) 
   }
   function execute(task:(rows:string[])=>Promise<void>):void {run(app,()=>work(task));}
   btn('clear').onclick=clear;
+  btn('hidden').onclick=()=>{for(const path of checked) if(!visible.has(path)) checked.delete(path);update();};
   btn('plan').onclick=()=>nav.plan([...checked]);
   btn('unlink').onclick=()=>execute(async paths=>{
     if (!paths.every(p=>nav.roots().includes(p))) throw new Error('只能移除已关联的顶层入口。');
@@ -83,7 +92,7 @@ export function folderManager(app:App,root:HTMLElement,desk:Desk,nav:Navigator) 
     clear();
     for (const path of paths) desk.prune(path);
     await nav.change(paths,[]);
-    app.notice('已回收 ' + paths.length + ' 个文件夹，可从 Windows 回收站恢复。','ok');
+    recycled(app,'已回收 ' + paths.length + ' 个文件夹，请从 Windows 回收站恢复。');
   });
   btn('rename').onclick=()=>{
     const path=[...checked][0];
@@ -95,17 +104,20 @@ export function folderManager(app:App,root:HTMLElement,desk:Desk,nav:Navigator) 
       await native<void>('rename_folder',{info:info!,name:next});
       clear();
       desk.prune(path);
+      relocatePlans(app,path,dest);
       await nav.change([path],[dest]);
       const [after]=await inspect([dest]);
       folderUndo(app,'已重命名为 ' + next,'撤销重命名',async()=>{
         await native<void>('rename_folder',{info:after!,name});
         desk.prune(dest);
+        relocatePlans(app,dest,path);
         await nav.change([dest],[path]);
       });
     });
   };
   function attach(action:HTMLButtonElement,path:string):void{
     const row=element('div','row gallery-source','');
+    row.dataset.folderDestination=path;
     const box=element('input','','');
     box.type='checkbox';
     box.id=action.id+'-select';
@@ -147,5 +159,5 @@ export function folderManager(app:App,root:HTMLElement,desk:Desk,nav:Navigator) 
     action.replaceWith(row);
     row.append(box,action);
   }
-  return { attach, clear, reset:()=>visible.clear(), busy:()=>running };
+  return { attach, clear, update, reset:()=>visible.clear(), busy:()=>running };
 }

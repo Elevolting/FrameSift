@@ -1,9 +1,10 @@
+import { exported,planCenter,progressOf } from './plan-center';
 import type { Meta } from './gallery-meta';
 import { gallerySources } from '../core/gallery-sources';
 import type { LibraryFile } from '../core/library';
 import { planShare } from './plan-share';
 import { reviewGrid } from './review-grid';
-import { planManager, exportPlan, latestPlan, prepare, rememberPlan } from './review-plan';
+import { plansFor, planManager, exportPlan, latestPlan, prepare, rememberPlan } from './review-plan';
 import type { Session } from './review-plan';
 import { batches, moving, cropPNG, exportImages, fileInputs, galleryInputs, target } from '../core/image-review';
 import type { Decisions, Group, Batch, ReviewInput, Mark, Picture } from '../core/image-review';
@@ -41,7 +42,7 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
         <footer class="panel-foot wrap">
           <div class="row"><button class="btn" id="proof-prev">← 上一张</button><button class="btn" id="proof-next">下一张 →</button>
             <button class="btn" id="proof-undo" title="撤销上一次判定或选框 (Ctrl+Z)">撤销</button></div>
-          <div class="row"><button class="btn plum" id="proof-accept">A　通过</button><button class="btn" id="proof-reject">D　拒绝</button></div>
+          <div class="row wrap"><select id="proof-flag" aria-label="标记待处理"><option value="">标记…</option><option>待定</option><option>修图</option><option>重裁</option><option>重标</option><option>疑似重复</option><option>待审</option></select><button class="btn plum" id="proof-accept">A　通过</button><button class="btn" id="proof-reject">D　拒绝</button></div>
         </footer>
       </section>
       <aside class="panel">
@@ -51,8 +52,10 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
             <button class="btn flex" id="proof-pick">从图库选择</button>
             <button class="btn flex" id="proof-share" ${desktop ? '' : 'hidden'}>MCP 计划</button>
           </div>
+          <button class="btn wide" id="proof-center" ${desktop?'':'hidden'}>计划管理 · 导出记录</button>
           <button class="btn plum wide" id="proof-plan" ${desktop ? '' : 'hidden'}>新建 / 继续工作计划</button>
           <div id="proof-plan-tools" class="row wrap" hidden>
+            <button class="table-link" id="proof-exclude">移出当前图</button>
             <button class="table-link" id="proof-edit">修改来源</button>
             <button class="table-link" id="proof-refresh">刷新计划</button>
             <button class="table-link" id="proof-copy" hidden>复制交接信息</button>
@@ -158,8 +161,14 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
     const yes = approved().length;
     const no = failed().length;
     const total = group?.images.length ?? 0;
+    const left=group?.images.filter(pending).length ?? 0;
+    const flagged=total-yes-no-left;
+    control('flag').disabled=busy||!item;
+    control('exclude').hidden=!session||!!session.plan.sharedWorkspace;
+    control('exclude').disabled=busy||!item||total<2;
+    if(session) progressOf(app,session.plan,{total,passed:yes,rejected:no,pending:left});
     const next = group?.images.find(pending);
-    query(root, '#proof-counts').textContent = '通过 ' + yes + '　拒绝 ' + no + '　待审 ' + (total - yes - no);
+    query(root, '#proof-counts').textContent = '通过 ' + yes + '　拒绝 ' + no + '　待审 ' + left + (flagged?'　待处理 '+flagged:'');
     progress.max = total || 1;
     progress.value = yes + no;
     query(root, '#proof-state').textContent = revisit ? '补集复审' : total ? (yes + no) + ' / ' + total : '';
@@ -279,6 +288,7 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
     if (!same) parent.value = session ? localStorage.getItem('framesift.output.' + session.plan.id) ?? '' : '';
     group = next;
     marks = saved.marks;
+    metadata.activate(next.name,next.images.flatMap(p=>p.galleryKey?[p.galleryKey]:[]));
     for (const image of next.images) {
       if (image.galleryKey && marks[image.id]) metadata.status(image.galleryKey, marks[image.id]!.decision);
     }
@@ -364,7 +374,7 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
   });
   const manager = planManager(app, begin);
   const plan = manager.create;
-  const share = planShare(app, begin);
+  const share = planShare(metadata,app, begin);
   control('share').onclick = () => share(session, marks, tag.value.trim());
   control('copy').onclick = () => run(app, async () => {
     if (!session?.plan.sharedWorkspace) return;
@@ -373,18 +383,32 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
   });
   control('edit').onclick = () => { if (session) manager.edit(session.plan.id); };
   control('refresh').onclick = () => run(app, async () => {
-    if (session) await begin(await prepare(session.plan, app));
+    if (session) await begin(await prepare(plansFor(app).find(p=>p.id===session!.plan.id) ?? session.plan, app));
   });
+  function resumeLink():void{
   const recent = desktop ? latestPlan(app) : undefined;
+  control('resume').hidden=!recent;
   if (recent) {
     const resume = control('resume');
     resume.hidden = false;
     resume.textContent = '继续上次计划 · ' + recent.name;
     resume.onclick = () => run(app, async () => {
-      await begin(await prepare(recent, app));
-      rememberPlan(app, recent);
+      const latest=latestPlan(app);
+      if(!latest)throw new Error('没有进行中的工作计划');
+      await begin(await prepare(latest, app));
+      rememberPlan(app, latest);
     });
   }
+  }
+  resumeLink();
+  control('center').onclick=planCenter(app,begin,link,resumeLink);
+  control('exclude').onclick=()=>run(app,async()=>{
+    const picture=current();
+    if(!session || !picture || session.plan.sharedWorkspace || !await confirmAction('仅从本计划移除 '+picture.path+'？保留原文件。'))return;
+    const plan={...session.plan,excluded:[...new Set([...(session.plan.excluded??[]),picture.id])]};
+    const next=await prepare(plan,app);
+    await begin(next);rememberPlan(app,plan);resumeLink();
+  });
   const overview = reviewGrid(item => {
     if (!group) return;
     revisit = false;
@@ -478,7 +502,10 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
   };
   control('sync').onclick = () => {
     const active = group;
-    if (active) run(app, () => perform(() => switchGroup(active, session)));
+    if(session?.plan.sharedWorkspace){
+      const plan=session.plan;
+      run(app,async()=>{await begin(await prepare(plan,app));});
+    }else if (active) run(app, () => perform(() => switchGroup(active, session)));
   };
   groups.onchange = () => {
     groups.blur();
@@ -525,7 +552,9 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
     show(list.indexOf(item));
   }));
 
-  function decide(decision: '通过' | '拒绝'): void {
+  const flag=query<HTMLSelectElement>(root,'#proof-flag');
+  flag.onchange=()=>{if(flag.value) decide(flag.value as Mark['decision']);flag.value='';};
+  function decide(decision: Mark['decision']): void {
     const item = current();
     const active = group;
     if (!item || busy || !active || drag || !ready && decision === '通过') return;
@@ -600,6 +629,7 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
       : await exportImages(tag.value, passed, marks, projectName(app.project));
     if (session) localStorage.setItem('framesift.output.' + session.plan.id, parent.value.trim());
     if (folderMode() && path) {
+      exported(app,{id:session?.plan.id??'',name:tag.value,path,count:passed.length,at:Date.now()});
       control('link-export').hidden = false;
       control('link-export').onclick = () => run(app, () => link(path));
       const target = control('last-export');

@@ -9,11 +9,11 @@ type Tier = '主选' | '导入' | '备选';
 export interface InputImage { galleryKey?: string; path: string; blob: Blob; caption?: Blob; folder?: string }
 type Candidate = ReviewInput & { tag: string; tier: Tier };
 export interface Picture {
-  galleryKey?: string; path: string; tag: string; tier: Tier; id: string; animated: boolean;
+  legacy?:string; galleryKey?: string; path: string; tag: string; tier: Tier; id: string; animated: boolean;
   caption?: Blob; readCaption?: () => Promise<Blob>; read: () => Promise<Blob>;
 }
 export interface Group { sharedWorkspace?: string; name: string; tag: string; images: Picture[]; key: string; scope: string }
-export interface Mark { decision: '通过' | '拒绝' | '待审'; crop: Rect | null }
+export interface Mark { decision: '通过' | '拒绝' | '待审' | '待定' | '修图' | '重裁' | '重标' | '疑似重复'; crop: Rect | null }
 export type Decisions = Record<string, Mark>;
 
 export const image = /\.(jpe?g|png|gif|webp|bmp|avif)$/i;

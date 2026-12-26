@@ -1,3 +1,4 @@
+import { inspectImage } from './inspection';
 import { galleryThumbs } from './gallery-thumbs';
 import { galleryDesk, toolbar } from './gallery-desk';
 import type { Meta } from './gallery-meta';
@@ -191,6 +192,8 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
     try {
       const context = contextOf(canvasOf(9, 8), true);
       const hashes: bigint[] = [];
+      const bands=new Map<number,number[]>();
+      const identical=new Map<bigint,number>();
       const parents = candidates.map((_, index) => index);
       const clusterSizes = candidates.map(() => 1);
       for (let start = 0; start < candidates.length; start += SCAN_CHUNK_SIZE) {
@@ -209,7 +212,20 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
             hashCache.set(item.png, hash);
             if (scanning !== candidates) return;
           }
-          for (let prior = 0; prior < index; prior++) {
+          const same=identical.get(hash);
+          const possible=new Set<number>();
+          if(same!==undefined)possible.add(same);
+          else{
+            identical.set(hash,index);
+            for(let n=0;n<=MAX_HASH_DISTANCE;n++){
+              const code=n*1024+Number((hash>>BigInt(n*10))&1023n);
+              const group=bands.get(code)??[];
+              for(const prior of group)possible.add(prior);
+              group.push(index);
+              bands.set(code,group);
+            }
+          }
+          for (const prior of possible) {
             if (!nearDuplicate(hash, hashes[prior]!)) continue;
             const a = clusterRoot(parents, index);
             const b = clusterRoot(parents, prior);
@@ -306,9 +322,11 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
         while (shownCount < Math.min(previous, items.length)) appendPage();
       }
     }
+    const index=modal.open && selected.length===1 ? items.indexOf(selected[0]!) : -1;
     const restore = await app.storage.removeImages(selected);
     desk.remove(selected.map(item => item.id));
     await reload();
+    if(index>=0 && items.length && active) preview(items[Math.min(index,items.length-1)]!);
     const undo = button('gallery-undo-' + crypto.randomUUID(), '撤销删除', 'btn');
     undo.onclick = () => run(app, async () => {
       undo.disabled = true;
@@ -330,7 +348,8 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
   }
 
   function preview(item: GalleryItem): void {
-    clearURLs(previewURLs);
+    const pinned=modal.querySelector<HTMLImageElement>('.inspection-fixed')?.src;
+    for(const url of previewURLs.splice(0)) if(url===pinned)previewURLs.push(url);else URL.revokeObjectURL(url);
     const image = blobImage(item.png, item.label, 'preview-large', previewURLs);
     const meta = element('div', 'row wrap', '');
     meta.append(rolePill(item.label, item.color), element('span', 'mono muted', `${item.width} × ${item.height} px · ${clock(item.time)}`), duplicateBadge(item));
@@ -345,7 +364,7 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
     one.onclick = () => { modal.close(); crop([input(item)]); };
     if (item.source.kind !== 'image') actions.append(back);
     actions.append(one, download, remove);
-    body.replaceChildren(image, meta);
+    body.replaceChildren(inspectImage(modal,image,item.png.size), meta);
     if (item.provenance) {
       const { edited, uncertain, originalBox, finalBox } = item.provenance;
       const badges = element('div', 'row wrap', '');
@@ -374,10 +393,14 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
 
   function appendPage(): void {
     const page = items.slice(shownCount, shownCount + PAGE_SIZE);
-    container.append(...page.map((item, index) => {
+    container.append(...page.map((item,index)=>makeCard(item,shownCount+index)));
+    shownCount+=page.length;
+    pagination.ready(shownCount,items.length);
+  }
+  function makeCard(item:GalleryItem,i:number):HTMLElement {
       const card = element('article', 'gallery-card', '');
       card.dataset.galleryId = item.id;
-      selection.attach(card, shownCount + index, item.source.name + ' · ' + clock(item.time));
+      selection.attach(card, i, item.source.name + ' · ' + clock(item.time));
       const media = button('gallery-preview-' + item.id, '', 'gallery-image-button');
       media.setAttribute('aria-label', `放大预览 ${item.label} ${clock(item.time)}`);
       const image = element('img','','');
@@ -410,17 +433,14 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
       links.append(removeAction(item, 'gallery-remove-' + item.id));
       meta.append(row, details, links);
       card.append(media, meta);
-      const i = shownCount + index;
-      desk.card(card,item,()=>selection.selected(i),()=>selection.focus(i),()=>[
+      desk.card(card,item,selection.picked,()=>selection.selected(i),()=>selection.focus(i),()=>[
         {id:'preview',label:'预览',click:()=>media.click()},
         {id:'locate',label:'查看位置',click:()=>preview(item)},
         {id:'crop',label:'AI 裁剪',click:()=>ai.click()},
         {id:'remove',label:'删除当前列表所选 · ' + selection.picked().length,click:()=>query(root,'#gallery-remove-selected').click()},
       ]);
       return card;
-    }));
-    shownCount += page.length;
-    pagination.ready(shownCount, items.length);
+
   }
 
   function render(): void {
@@ -447,7 +467,10 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
     ai.disabled = sendReview.disabled = folder.disabled = zip.disabled = exporting || !items.length;
     renderQuality();
     renderScanControls();
-    if (items.length) appendPage();
+    if(items.length>360){
+      shownCount=items.length;
+      selection.windowed(items.length,i=>makeCard(items[i]!,i));
+    } else if (items.length) appendPage();
     else container.append(element('div', 'empty-state', app.state.gallery.length ? '当前筛选无图片。' : '手动保存的裁剪和接收后存入图库的候选会显示在这里。'));
   }
 

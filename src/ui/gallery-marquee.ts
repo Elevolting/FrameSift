@@ -1,3 +1,4 @@
+import type { CardBounds } from './gallery-window';
 import { element } from './common';
 
 interface Drag {
@@ -16,7 +17,7 @@ function cardIndex(target: Element): number | null {
   return card ? Number(card.dataset.selectionIndex) : null;
 }
 
-export function galleryMarquee(grid: HTMLElement, bar: HTMLElement, busy: () => boolean,
+export function galleryMarquee(boundsOf:()=>CardBounds[]|null, grid: HTMLElement, bar: HTMLElement, busy: () => boolean,
   current: () => ReadonlySet<number>, update: (next: Set<number>) => void,
   toggle: (index: number, range: boolean) => void) {
   const box = element('div', 'gallery-marquee', '');
@@ -52,7 +53,7 @@ export function galleryMarquee(grid: HTMLElement, bar: HTMLElement, busy: () => 
     const bottom = Math.min(bounds.bottom, Math.max(y, state.y));
     const next = new Set(state.mode === 'replace' ? [] : state.initial);
     // Grid-relative positions stay valid across scroll frames until layout changes.
-    rects ??= [...grid.querySelectorAll<HTMLElement>('[data-selection-index]')].map(card => {
+    rects ??= boundsOf() ?? [...grid.querySelectorAll<HTMLElement>('[data-selection-index]')].map(card => {
       const r = card.getBoundingClientRect();
       return {index:Number(card.dataset.selectionIndex),left:r.left-bounds.left,right:r.right-bounds.left,
         top:r.top-bounds.top,bottom:r.bottom-bounds.top};
@@ -166,7 +167,7 @@ export function galleryMarquee(grid: HTMLElement, bar: HTMLElement, busy: () => 
     attach(card: HTMLElement, index: number) {
       rects = null;
       card.dataset.selectionIndex = String(index);
-      layout.observe(card);
+      if(!grid.classList.contains('windowed')) layout.observe(card);
     },
     reset() { end(); layout.disconnect(); },
     active: () => !!drag?.moved,

@@ -53,12 +53,20 @@
 
 ---
 
+## 2.0.0 · Gallery, review and dataset checks
+
+- Windows tracks image identity separately from image and caption revisions. Refresh after editing TXT. Use the current list for context actions and the selection tray for cross-directory operations. Clear hidden folder picks before recycling. After recycling, `Ctrl+Z` points to Windows recovery.
+- Drag a card handle to a folder, holding `Ctrl` to copy. Copy linked images and captions between Explorer and the gallery. Cut is internal. Select several linked images and press `F2` for a numbered rename preview. Inspect at actual size, zoom, pan, pin a comparison, expand the viewer or edit the caption.
+- Manage private plans, duplicate or merge sources into fresh queues, archive, restore, relink and revisit folder exports. New decisions are `hold`, `retouch`, `recrop`, `retag` and `duplicate`. Only accepted items export. Review filters distinguish pending images from images outside the active queue.
+- Run background checks for unpaired images or TXT, caption encoding, length and trigger words, decodability, format, alpha, dimensions and duplicates. Inspect candidate matches manually. Large galleries above 360 images use a windowed grid with disk thumbnails. Under Display, adjust density, theme, text size and sidebar width.
+- Opt in to sharing ratings, groups, tags and favorites with a shared plan. Sync the desktop or reopen MCP sessions after changes to a shared manifest.
+
 ## 1.5.0 · Gallery organization and review
 
 - On desktop, use checkboxes, `Ctrl` or `Shift` to select folders for review. Unlinking removes top-level shortcuts only. Recycling a folder includes **all** images, TXT files, subfolders and other contents. Check the inventory before confirming. Restore from the Windows Recycle Bin.
-- Open the selection list to manage picks across directories. Delete applies to the current list only. Use the internal clipboard (`Ctrl+C/X/V`), right-click or create a folder to organize picks. Copies and moves include paired TXT files. Conflicts are reported without overwriting. Local and project images support copying. Only external originals can be moved. Moving or renaming files can invalidate plans that reference the old paths.
+- Open the selection list to manage picks across directories. Delete applies to the current list only. Use the gallery clipboard (`Ctrl+C/X/V`), right-click or create a folder to organize picks. Copies and moves include paired TXT files. Conflicts are reported without overwriting. Local and project images support copying. Only external originals can be moved. Moving or renaming files can invalidate plans that reference the old paths.
 - Use `Ctrl+Z` or history for the last 20 undoable operations in this session. Supported actions include unlinking, creating empty folders, copying, moving, renaming, metadata edits and local gallery removal. Restore recycled external items from Windows.
-- Use `Alt+Left/Right` for history, `Alt+Up` for the parent, `F5` to refresh, Space to preview and arrow keys to browse. Adjust text and thumbnail sizes or collapse the sidebar. Right-click to set favorites, ratings, tags and groups. Search and filter by these attributes or the last recorded local review state. Each plan retains independent decisions.
+- Use `Alt+Left/Right` for history, `Alt+Up` for the parent, `F5` to refresh, Space to preview and arrow keys to browse. Adjust text and thumbnail sizes or collapse the sidebar. Right-click to set favorites, ratings, tags and groups. Search and filter by these attributes or the active review state. Each plan retains independent decisions.
 - Create a plan from the selection or choose an existing private plan and append the picks. Link the exported folder directly from Review. Create a new shared copy when needed.
 
 ## 1.4.6 · Continuous scrolling and folder controls
@@ -86,10 +94,16 @@ Resume the latest plan from the review page. Edit a private plan to add video ca
 
 On Windows, open **MCP 计划**, choose a workspace and create a shared copy. The private plan stays separate. The shared snapshot includes the selected gallery PNGs and available captions, references external images in place and carries over decisions and crop boxes. Keep `.framesift-plans/`, `image-review/` and the referenced sources. The handoff stays on the local computer.
 
-Reconnect to `FrameSift.exe --mcp` over stdio for 24 tools. Initialize a selected folder using `workspace_paths` with `update: {}` if needed.
+Reconnect to `FrameSift.exe --mcp` over stdio for 38 tools. Initialize a selected folder using `workspace_paths` with `update: {}` if needed.
 
 | Tool | Workflow |
 | --- | --- |
+| `plan_append` / `plan_remove_items` | Update a plan at the current revision with directories or row IDs. Removing rows keeps files. |
+| `plan_validate` / `plan_relink` / `plan_archive` | Check references, relink by matching image version or change archive state. |
+| `dataset_audit` / `dataset_duplicates` | Start an asynchronous dataset scan. |
+| `task_status` / `audit_page` / `task_cancel` | Poll, inspect pages of issues or cancel on the same connection. |
+| `caption_read` / `caption_update` / `gallery_metadata` | Read or update captions and inspect image properties using the current file ID. Shared labels are in `plan_status`. |
+| `export_history` | List workspace review folder exports recorded since 2.0. |
 | `library_catalog` | List image keys, current IDs and paired captions in `directory`. Accepts `offset` and `limit`. |
 | `library_copy` | Copy a current `directory`, `key` and `id` pair to an existing `destination` without overwriting. |
 | `plan_status` | Read decisions, crops and revision by `workspace` and `plan_id` without changing the active queue. |
@@ -99,7 +113,7 @@ Reconnect to `FrameSift.exe --mcp` over stdio for 24 tools. Initialize a selecte
 | `plan_open` | Supply `workspace` and `plan_id`. Use the returned session and revision with the existing review tools. |
 | `review_export_folder` | Supply `session`, the latest `revision`, an existing parent `directory` and a new folder `name`. Accepted items go into one folder with paired text for shared plans. |
 
-Open a plan created by MCP from **MCP 计划 → 读取共享计划 → 接续审核**. After another client saves a decision, **同步进度** refreshes the current image and clears the local undo history. Create a fresh shared snapshot if linked inputs change.
+Open a plan created by MCP from **MCP 计划 → 读取共享计划 → 接续审核**. After another client saves a decision, **同步进度** reloads the shared queue and clears local undo history. Create a fresh shared snapshot if linked inputs change.
 
 ## 1.4.2 · Review plans from video categories
 
