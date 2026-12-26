@@ -37,27 +37,31 @@ pub struct GalleryQuery {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Entry {
-    id: String,
-    file: String,
+pub(crate) struct Entry {
+    pub id: String,
+    pub file: String,
     label: String,
-    caption: String,
-    time: f64,
+    pub caption: String,
+    #[serde(default)]
+    pub trigger: String,
+    pub time: f64,
     width: u32,
     height: u32,
     created_at: u64,
-    source: Source,
+    pub source: Source,
 }
 #[derive(Deserialize, Serialize)]
-struct Source {
-    name: String,
+pub(crate) struct Source {
+    pub id: String,
+    pub name: String,
+    pub kind: Option<String>,
 }
 #[derive(Deserialize)]
 struct Gallery {
     gallery: Vec<Entry>,
 }
 
-fn gallery(base: &Path) -> Result<Vec<Entry>, String> {
+pub(crate) fn gallery(base: &Path) -> Result<Vec<Entry>, String> {
     let data = crate::mcp::project(base)?;
     let mut doc: Gallery =
         serde_json::from_value(data).map_err(|e| format!("图库记录无效：{e}"))?;
@@ -101,8 +105,9 @@ pub struct Picture {
     pub name: String,
     pub tier: Tier,
     pub animated: bool,
-    file: PathBuf,
-    member: Option<usize>,
+    pub(crate) file: PathBuf,
+    pub(crate) member: Option<usize>,
+    pub(crate) planned: Option<crate::plan::Entry>,
 }
 
 pub struct Group {
@@ -141,6 +146,10 @@ pub struct MediaReader(Option<(PathBuf, ZipArchive<File>)>);
 
 impl MediaReader {
     pub fn bytes(&mut self, item: &Picture) -> Result<Vec<u8>, String> {
+        if let Some(entry) = &item.planned {
+            let path = crate::library::resolve(&entry.directory, &entry.key)?;
+            crate::plan::verify(&path, &entry.id)?;
+        }
         let bytes = if let Some(i) = item.member {
             if self.0.as_ref().is_none_or(|(path, _)| path != &item.file) {
                 let archive = ZipArchive::new(regular(&item.file)?).map_err(|e| e.to_string())?;
@@ -152,7 +161,10 @@ impl MediaReader {
         } else {
             read_image(regular(&item.file)?, &item.name)?
         };
-        if digest(&bytes) != item.id {
+        if let Some(entry) = &item.planned {
+            let path = crate::library::resolve(&entry.directory, &entry.key)?;
+            crate::plan::verify(&path, &entry.id)?;
+        } else if digest(&bytes) != item.id {
             return Err(format!("{} 已变更，请重新打开队列", item.name));
         }
         Ok(bytes)
@@ -194,6 +206,7 @@ fn picture(
         animated,
         file: path.to_owned(),
         member,
+        planned: None,
     }
 }
 
@@ -255,7 +268,7 @@ fn scan(folder: &Path) -> Result<BTreeMap<String, Vec<Picture>>, String> {
         .filter_entry(|e| {
             !matches!(
                 e.file_name().to_str(),
-                Some(".framesift" | ".web-review" | "__MACOSX" | ".git")
+                Some(".framesift" | ".web-review" | "__MACOSX" | ".git" | ".framesift-plans")
             )
         })
     {

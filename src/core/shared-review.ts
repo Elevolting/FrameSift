@@ -3,7 +3,7 @@ import type { Rect } from './types';
 import { native } from './runtime';
 
 const names = { accepted: '通过', rejected: '拒绝', pending: '待审' } as const;
-const codes = { 通过: 'accepted', 拒绝: 'rejected', 待审: 'pending' } as const;
+export const codes = { 通过: 'accepted', 拒绝: 'rejected', 待审: 'pending' } as const;
 interface SharedMark { decision: keyof typeof names; crop: Rect | null }
 interface Progress { revision: number; marks: Record<string, SharedMark | null>; labels: Record<string, string> }
 interface Saved { marks: Decisions; label: string }
@@ -53,7 +53,9 @@ export function sharedReview(workspace: string) {
     }),
     save: (group: Group, updates: Updates, label: string) => serial(() => write(group, updates, label)),
     check: (group: Group) => serial(async () => {
-      if ((await read(group)).revision !== revisions.get(group)) throw new Error('终审进度已更新，请同步进度后再导出');
+      const revision = (await read(group)).revision;
+      if (revision !== revisions.get(group)) throw new Error('终审进度已更新，请同步进度后再导出');
+      return { workspace, scope: group.scope, revision };
     }),
   };
 }

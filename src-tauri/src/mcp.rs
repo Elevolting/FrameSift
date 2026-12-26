@@ -2,7 +2,7 @@ use crate::{
     ffmpeg::{local_frame, LocalFrame},
     fs_export, paths, review_actions as review, review_inputs,
     review_state::Rect,
-    workspace,
+    workspace, shared_plan,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rmcp::{
@@ -158,7 +158,7 @@ fn open_folder(path: &Path) -> Result<Value, String> {
         ));
     }
     let parent = path.parent().ok_or("缺少文件所在目录")?;
-    workspace::workspace_open(parent.to_owned(), String::new())?;
+    crate::library::reveal(path)?;
     Ok(json!({"directory":parent}))
 }
 
@@ -401,6 +401,31 @@ impl FrameSift {
         Parameters(input): Parameters<Shot>,
     ) -> Result<CallToolResult, ErrorData> {
         reply(save_shot(input))
+    }
+
+    #[tool(description = "List source categories in a FrameSift workspace with IDs and counts. Use source_id in plan_create. Desktop-only galleries must explicitly share a plan first.")]
+    async fn gallery_sources(&self, Parameters(input): Parameters<shared_plan::Workspace>) -> Result<CallToolResult, ErrorData> {
+        reply(shared_plan::sources(input))
+    }
+
+    #[tool(description = "Create a shared review plan in a workspace from selected source_ids, gallery_ids and/or image directories. Copies selected gallery images and references external files. No decisions are made.")]
+    async fn plan_create(&self, Parameters(input): Parameters<shared_plan::Create>) -> Result<CallToolResult, ErrorData> {
+        reply(shared_plan::create(input))
+    }
+
+    #[tool(description = "List shared review plans and progress in one selected workspace. Never enumerates private desktop storage.")]
+    async fn plan_list(&self, Parameters(input): Parameters<shared_plan::Workspace>) -> Result<CallToolResult, ErrorData> {
+        reply(shared_plan::shared_list(input.workspace))
+    }
+
+    #[tool(description = "Open a shared plan by workspace and plan_id. Replaces the current queue. Use groups[0].session with review_list, review_preview, review_decide, review_undo and review_export_folder.")]
+    async fn plan_open(&self, Parameters(input): Parameters<shared_plan::Open>) -> Result<CallToolResult, ErrorData> {
+        reply(self.reviews.open_plan(input))
+    }
+
+    #[tool(description = "Export accepted pictures and available paired TXT into one new named folder, regardless of count. Use session and latest revision. Never overwrites.")]
+    async fn review_export_folder(&self, Parameters(input): Parameters<review::FolderExport>) -> Result<CallToolResult, ErrorData> {
+        reply(self.reviews.export_folder(input))
     }
 
     #[tool(

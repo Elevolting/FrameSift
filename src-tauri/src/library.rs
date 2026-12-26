@@ -13,7 +13,7 @@ pub(crate) fn scan(directory: &Path) -> Result<Vec<String>, String> {
         entry.depth() == 0
             || !matches!(
                 entry.file_name().to_str(),
-                Some(".framesift" | ".web-review" | "__MACOSX" | ".git")
+                Some(".framesift" | ".web-review" | "__MACOSX" | ".git" | ".framesift-plans")
             )
     }) {
         let entry = entry.map_err(|e| format!("扫描 {} 失败：{e}", directory.display()))?;

@@ -19,7 +19,7 @@ export function remember(paths: string[]): void {
 
 export function browserLibrary(files: File[]): Library {
   const directory = files[0]!.webkitRelativePath.split('/')[0]!;
-  const entries = fileInputs(files).filter(f => image.test(f.path) && !/(^|\/)(\.framesift|\.web-review|__MACOSX|\.git)\//.test(f.path));
+  const entries = fileInputs(files).filter(f => image.test(f.path) && !/(^|\/)(\.framesift|\.framesift-plans|\.web-review|__MACOSX|\.git)\//.test(f.path));
   return { directory, files: entries.map(file => ({ path: file.path.slice(directory.length + 1), folder: directory, load: async () => file })) };
 }
 
