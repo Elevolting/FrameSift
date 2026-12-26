@@ -53,6 +53,13 @@
 
 ---
 
+## 1.4.5 · Drag selection and review plans from selected images
+
+- Drag from a thumbnail or a gap between cards to select loaded images. Move toward the top or bottom of the window to scroll. Release to finish selecting. A single click still opens a preview.
+- Hold `Ctrl` while dragging to toggle items in the rectangle or `Shift` to add them. Press `Esc` during a drag to restore the previous selection or afterward to clear it. Selecting loaded items narrows a previous `Ctrl+A` selection to the loaded pages.
+- Press `Delete` to check the list before confirming. Use `Ctrl+Z` in the local or project gallery while the undo notice is visible to restore the latest batch. Restore linked files from the Windows Recycle Bin.
+- On desktop, the plan button above the images starts a plan with just the selected images. To start with entire categories, check them in the sidebar and use the sidebar plan button. You can add other categories and folders in the plan dialog.
+
 ## 1.4.4 · Gallery selection and batch removal
 
 Select image checkboxes and use `Shift` to extend a range. Loading more preserves selection. Select loaded items or use `Ctrl+A` for all pages in the current filter. Changing filters, sources or pages outside Gallery clears image selection. Sidebar category checkboxes are for review plans.

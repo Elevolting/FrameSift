@@ -91,6 +91,15 @@
 .gallery-duplicate-badge { border: 1px solid var(--line-soft); border-radius: 999px; padding: 2px 7px; background: var(--wash); color: var(--plum); font-size: 12px; white-space: nowrap; }
 .masonry { column-width: 232px; column-gap: 17px; padding: 18px; }
 .masonry:has(.empty-state) { column-width: auto; }
+.masonry.selectable { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(232px, 100%), 1fr)); grid-auto-rows: 4px; align-items: start; column-width: auto; user-select: none; overflow-anchor: none; }
+.masonry.selectable:has(.empty-state) { display: block; }
+.masonry.selectable .gallery-card { display: block; margin: 0; grid-row-end: span 60; }
+.masonry.selectable img { -webkit-user-drag: none; }
+.masonry.drag-selecting, .masonry.drag-selecting * { cursor: crosshair; }
+.gallery-marquee { position: fixed; z-index: 2; pointer-events: none; border: 1px solid var(--plum); background: rgb(100 49 190 / 16%); }
+.masonry.selectable .gallery-image-button { position: relative; }
+.masonry.selectable .gallery-card:has(.batch-box input:checked) .gallery-image-button::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: rgb(100 49 190 / 13%); box-shadow: inset 0 0 0 3px var(--plum); }
+
 .startup { margin: 28px auto; padding: 16px; }
 @media (max-width: 1090px) {
   .topbar-inner, .workspace { width: calc(100% - 40px); }

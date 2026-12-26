@@ -106,7 +106,7 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
       </footer>
     </section></div>`;
   const container = query(root, '#gallery-grid');
-  const sources = library(root, app, render, review.fromFolder, review.plan, crop);
+  const sources = library(root, app, render, review.fromFolder, review.plan, review.pickedPlan, crop);
   const ai = query<HTMLButtonElement>(root, '#gallery-crop');
   const role = query<HTMLSelectElement>(root, '#gallery-role');
   const count = query(root, '#gallery-count');
@@ -118,7 +118,7 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
   const scanButton = query<HTMLButtonElement>(root, '#gallery-scan');
   const duplicateOnly = query<HTMLInputElement>(root, '#gallery-duplicate-only');
   const scanStatus = query(root, '#gallery-scan-status');
-  const selection = gallerySelection<GalleryItem>(app, 'gallery', container, app.project ? '批量移出' : '批量删除', removeImages);
+  const selection = gallerySelection<GalleryItem>(app, 'gallery', container, app.project ? '批量移出' : '批量删除', removeImages, sources.updatePlan);
   const pagination = query(root, '#gallery-local .gallery-pagination');
   const more = query<HTMLButtonElement>(root, '#gallery-more');
   const modal = createDialog('gallery-preview', '裁剪预览');
@@ -288,15 +288,23 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
       : '删除应用内图片，可能是唯一副本。源视频和已导出文件会保留。关闭撤销通知或退出程序后无法撤销。';
     const names = selected.map(item => `${item.source.name} · ${clock(item.time)} · ${item.width}×${item.height} · ${item.label}`);
     if (!await confirmRemoval(app.project ? '移出工作区图库' : '删除本机图库图片', warning, names)) return;
+    const previous = shownCount;
+    const source = sources.source();
+    async function reload(): Promise<void> {
+      await app.refreshGallery();
+      if (active && source === sources.source()) {
+        while (shownCount < Math.min(previous, items.length)) appendPage();
+      }
+    }
     const restore = await app.storage.removeImages(selected);
-    await app.refreshGallery();
+    await reload();
     const undo = button('gallery-undo-' + crypto.randomUUID(), '撤销删除', 'btn');
     undo.onclick = () => run(app, async () => {
       undo.disabled = true;
       try {
         await restore();
         undo.closest('.notice')?.remove();
-        await app.refreshGallery();
+        await reload();
         app.notice(`已恢复 ${selected.length} 张图库图片`, 'ok');
       } finally { undo.disabled = false; }
     });
@@ -436,7 +444,11 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
       finally { exporting = false; ai.disabled = sendReview.disabled = folder.disabled = zip.disabled = !items.length; }
     });
   }
-  query(root, '#gallery-plan').onclick = sources.createPlan;
+  query(root, '#gallery-plan').onclick = () => {
+    const ids = selection.picked().map(item => item.id);
+    if (ids.length) review.pickedPlan({ ids, files: [] });
+    else sources.createPlan();
+  };
   sendReview.onclick = () => exportSelection(review.fromGallery);
   zip.onclick = () => exportSelection(list => exportZipSelection(app, list));
   folder.onclick = () => exportSelection(async list => {

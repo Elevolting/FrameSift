@@ -1,3 +1,4 @@
+import { galleryMarquee } from './gallery-marquee';
 import { button, createDialog, element, run } from './common';
 import type { App } from './common';
 
@@ -20,7 +21,7 @@ export function confirmRemoval(title: string, warning: string, names: readonly s
 }
 
 export function gallerySelection<T>(app: App, prefix: string, grid: HTMLElement, label: string,
-  remove: (items: readonly T[]) => Promise<void>) {
+  remove: (items: readonly T[]) => Promise<void>, selectionChanged: (count: number) => void) {
   const bar = element('div', 'row wrap batch-bar', '');
   bar.id = prefix + '-selection';
   const count = element('strong', 'batch-count', '');
@@ -34,15 +35,32 @@ export function gallerySelection<T>(app: App, prefix: string, grid: HTMLElement,
   const hint = element('span', 'muted grow', 'Shift 连选 · Ctrl+A 全选');
   bar.append(count, loaded, all, clear, hint, drop);
   grid.before(bar);
-  const selected = new Set<number>();
+  let selected = new Set<number>();
   const boxes = new Map<number, HTMLInputElement>();
   let scope: readonly T[] = [];
   let anchor = -1;
   let busy = false;
 
+  function setRange(index: number, range: boolean, checked: boolean): void {
+    const from = range && anchor >= 0 ? anchor : index;
+    for (let i = Math.min(from, index); i <= Math.max(from, index); i++) {
+      if (checked) selected.add(i);
+      else selected.delete(i);
+    }
+    anchor = index;
+    refresh();
+  }
+
+  const marquee = galleryMarquee(grid, bar, () => busy, () => selected, next => {
+    selected = next;
+    anchor = -1;
+    refresh();
+  }, (index, range) => setRange(index, range, !selected.has(index)));
+
   function refresh(): void {
     bar.hidden = !scope.length;
-    hint.textContent = selected.size ? '快速终审、裁剪和导出仅处理已选图片' : 'Shift 连选 · Ctrl+A 全选';
+    selectionChanged(selected.size);
+    hint.textContent = selected.size ? 'Ctrl 加减选 · Delete 删除' : '拖动框选 · Shift 连选 · Ctrl+A 全选';
     count.textContent = `已选 ${selected.size} / ${scope.length} 张`;
     all.textContent = `全选当前筛选（${scope.length}）`;
     loaded.hidden = boxes.size === scope.length;
@@ -51,12 +69,13 @@ export function gallerySelection<T>(app: App, prefix: string, grid: HTMLElement,
     clear.disabled = drop.disabled = busy || !selected.size;
     drop.textContent = selected.size ? `${label}（${selected.size}）` : label;
     for (const [i, box] of boxes) {
-      box.checked = selected.has(i);
-      box.disabled = busy;
+      if (box.checked !== selected.has(i)) box.checked = selected.has(i);
+      if (box.disabled !== busy) box.disabled = busy;
     }
   }
 
   function reset(items: readonly T[]): void {
+    marquee.reset();
     scope = items;
     selected.clear();
     boxes.clear();
@@ -65,6 +84,7 @@ export function gallerySelection<T>(app: App, prefix: string, grid: HTMLElement,
   }
 
   function attach(card: HTMLElement, index: number, name: string): void {
+    marquee.attach(card, index);
     const wrap = element('label', 'batch-box', '');
     const check = element('input', '', '');
     check.type = 'checkbox';
@@ -78,19 +98,11 @@ export function gallerySelection<T>(app: App, prefix: string, grid: HTMLElement,
     check.disabled = busy;
     loaded.hidden = boxes.size === scope.length;
     loaded.disabled = busy;
-    check.onclick = event => {
-      const from = event.shiftKey && anchor >= 0 ? anchor : index;
-      for (let i = Math.min(from, index); i <= Math.max(from, index); i++) {
-        if (check.checked) selected.add(i);
-        else selected.delete(i);
-      }
-      anchor = index;
-      refresh();
-    };
+    check.onclick = event => setRange(index, event.shiftKey, check.checked);
   }
 
-  loaded.onclick = () => { for (const i of boxes.keys()) selected.add(i); refresh(); };
-  all.onclick = () => { scope.forEach((_, i) => selected.add(i)); refresh(); };
+  loaded.onclick = () => { selected = new Set(boxes.keys()); anchor = -1; refresh(); };
+  all.onclick = () => { scope.forEach((_, i) => selected.add(i)); anchor = -1; refresh(); };
   clear.onclick = () => { selected.clear(); anchor = -1; refresh(); };
   drop.onclick = () => run(app, async () => {
     if (busy || !selected.size) return;
@@ -101,13 +113,22 @@ export function gallerySelection<T>(app: App, prefix: string, grid: HTMLElement,
   });
 
   window.addEventListener('keydown', event => {
+    if (marquee.active()) {
+      if (event.code === 'Escape') { event.preventDefault(); marquee.cancel(); }
+      return;
+    }
     if (event.defaultPrevented || event.repeat || busy || event.altKey || event.shiftKey || event.metaKey ||
-        bar.hidden || !bar.getClientRects().length || document.querySelector('dialog[open]') ||
+        !grid.getClientRects().length || document.querySelector('dialog[open]') ||
         (event.target instanceof Element && event.target.closest('input:not([type=checkbox]),textarea,select,[contenteditable]'))) return;
+    if (prefix === 'gallery' && event.ctrlKey && event.code === 'KeyZ') {
+      const undo = document.querySelector<HTMLButtonElement>('#notifications [id^="gallery-undo-"]:enabled');
+      if (undo) { event.preventDefault(); undo.click(); }
+    }
+    if (bar.hidden) return;
     if (event.ctrlKey && event.code === 'KeyA') { event.preventDefault(); all.click(); }
     if (!event.ctrlKey && selected.size && event.code === 'Delete') { event.preventDefault(); drop.click(); }
     if (!event.ctrlKey && event.code === 'Escape') clear.click();
   });
   reset([]);
-  return { attach, reset, busy: () => busy, targets: () => scope.filter((_, i) => !selected.size || selected.has(i)) };
+  return { attach, reset, busy: () => busy, picked: () => scope.filter((_, i) => selected.has(i)), targets: () => scope.filter((_, i) => !selected.size || selected.has(i)) };
 }
