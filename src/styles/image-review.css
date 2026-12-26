@@ -35,3 +35,23 @@
   .proof-grid { grid-template-columns: minmax(0, 1fr); }
   .proof-grid aside { grid-row: 1; }
 }
+
+#proof-grid { width: min(1024px, calc(100% - 28px)); }
+#overview-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; max-height: 57vh; overflow: auto; }
+.overview-item { display: grid; gap: 6px; min-width: 0; padding: 7px; background: var(--wash); border: 1px solid var(--line); border-radius: var(--radius); font-size: 12px; text-align: left; }
+.overview-item:hover { border-color: var(--purple); }
+.overview-item img { width: 100%; height: 132px; object-fit: contain; }
+.overview-item span, #proof-empty { min-width: 0; }
+#proof-resume { overflow-wrap: anywhere; white-space: normal; }
+#shared-plans { max-height: 31vh; overflow: auto; }
+#shared-info, #shared-description { overflow-wrap: anywhere; user-select: text; }
+#shared-info { color: var(--danger); }
+#proof-plan-tools { font-size: 13px; }
+
+#proof-import summary { font-size: 13px; cursor: pointer; font-weight: 600; }
+#proof-quick { margin-block: 10px; }
+#proof-conflict { padding: 8px; font-size: 13px; background: #fff3f4; }
+body:has(#page-review:not([hidden])) .notifications { top: 72px; bottom: auto; max-height: 30vh; overflow: auto; }
+@media (min-width: 841px) {
+  .proof-grid > section { position: sticky; top: 76px; }
+}

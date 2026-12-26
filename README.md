@@ -53,6 +53,24 @@
 
 ---
 
+## 1.4.3 · Resume, revisit and share a review plan
+
+Resume the latest plan from the review page. Edit a private plan to add video categories, change folders or rename it. Refresh to include newly available items. Matching images retain their marks. Search the thumbnail overview by filename, path or decision and click a crop preview to revisit the original.
+
+On Windows, open **MCP 计划**, choose a workspace and create a shared copy. The private plan stays separate. The shared snapshot includes the selected gallery PNGs and available captions, references external images in place and carries over decisions and crop boxes. Keep `.framesift-plans/`, `image-review/` and the referenced sources. The handoff stays on the local computer.
+
+Reconnect to `FrameSift.exe --mcp` over stdio for 21 tools. Initialize a selected folder using `workspace_paths` with `update: {}` if needed.
+
+| Tool | Workflow |
+| --- | --- |
+| `gallery_sources` | List workspace categories and counts. Share a private gallery plan from the desktop first. |
+| `plan_create` | Supply `workspace`, `name` and one or more of `source_ids`, `gallery_ids` and `directories`. The new queue starts pending. |
+| `plan_list` | Inspect shared plans, counts and revisions in a workspace. |
+| `plan_open` | Supply `workspace` and `plan_id`. Use the returned session and revision with the existing review tools. |
+| `review_export_folder` | Supply `session`, the latest `revision`, an existing parent `directory` and a new folder `name`. Accepted items go into one folder with paired text for shared plans. |
+
+Open a plan created by MCP from **MCP 计划 → 读取共享计划 → 接续审核**. After another client saves a decision, **同步进度** refreshes the current image and clears the local undo history. Create a fresh shared snapshot if linked inputs change.
+
 ## 1.4.2 · Review plans from video categories
 
 1. In the Windows gallery sidebar, check one or more video categories and create a plan. The plan dialog also lets you combine categories with linked folders. Each category includes all its saved images, even when the original video is offline.
@@ -82,7 +100,7 @@
 
 ## 1.3.0 · Shared image review over MCP
 
-Run `FrameSift.exe --mcp` over stdio. Reconnect after updating to see all 16 tools. The 11 new tools work alongside the existing export and workspace tools.
+Run `FrameSift.exe --mcp` over stdio. Version 1.3.0 shipped with 16 tools. Reconnect after updating to refresh the tool list. The 11 new tools work alongside the existing export and workspace tools.
 
 | Task | Tool and arguments |
 | --- | --- |

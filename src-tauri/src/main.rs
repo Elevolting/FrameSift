@@ -13,6 +13,7 @@ mod workspace;
 mod library;
 mod gallery_files;
 mod plan;
+mod shared_plan;
 
 use tauri::{Manager, RunEvent};
 
@@ -55,6 +56,10 @@ fn main() {
             workspace::workspace_read,
             workspace::workspace_write,
             workspace::workspace_open,
+            shared_plan::shared_begin,
+            shared_plan::shared_publish,
+            shared_plan::shared_list,
+            shared_plan::shared_open,
             plan::plan_list,
             plan::plan_begin,
             plan::plan_append,

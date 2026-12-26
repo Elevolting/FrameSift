@@ -10,8 +10,8 @@ import { native } from '../core/runtime';
 import { button, createDialog, element, query, run } from './common';
 import type { App } from './common';
 
-interface Plan { id: string; name: string; directories: string[]; sources?: Category[] }
-interface Entry { directory: string; key: string; id: string; caption: boolean }
+export interface Plan { sharedWorkspace?: string; id: string; name: string; directories: string[]; sources?: Category[] }
+export interface Entry { directory: string; key: string; id: string; caption: boolean }
 export interface Session { plan: Plan; group: Group; entries: Map<string, Entry> }
 
 function validPaths(paths: string[]): boolean {
@@ -23,19 +23,54 @@ function recent(key: string): Plan[] {
   if (!Array.isArray(plans) || plans.some(p => !p || typeof p.id !== 'string' || typeof p.name !== 'string'
     || !validPaths(p.directories) || (p.sources !== undefined && (!Array.isArray(p.sources) ||
       p.sources.some(s => !s || typeof s.id !== 'string' || typeof s.name !== 'string')))
-    || (!p.directories.length && !p.sources?.length))) throw new Error('本机终审计划列表格式无效');
+    || (p.sharedWorkspace !== undefined && typeof p.sharedWorkspace !== 'string')
+    || (!p.directories.length && !p.sources?.length && !p.sharedWorkspace))) throw new Error('本机终审计划列表格式无效');
   return plans;
 }
 
-async function prepare(plan: Plan, app: App): Promise<Session> {
+function diskImage(entry: Entry, id: string, tag: string): Picture {
+  const { directory, key, caption } = entry;
+  const read = async (text: boolean) => new Blob([await native<ArrayBuffer>('library_read', { directory, key, caption: text, expected: entry.id })]);
+  return { path: directory.replaceAll('\\', '/') + '/' + key, id, tier: '导入', tag, animated: false,
+    read: () => read(false), ...(caption ? { readCaption: () => read(true) } : {}) };
+}
+
+interface Document { id: string; name: string; rows: { id: string; entry: Entry }[] }
+
+export async function readShared(workspace: string, id: string): Promise<Session> {
+  const doc = await native<Document>('shared_open', { workspace, id });
+  if (doc?.id !== id || typeof doc.name !== 'string' || !Array.isArray(doc.rows) || !doc.rows.length
+    || doc.rows.some(row => !row || typeof row.id !== 'string' || !row.entry || typeof row.entry.key !== 'string'
+      || typeof row.entry.directory !== 'string' || typeof row.entry.id !== 'string' || typeof row.entry.caption !== 'boolean')) {
+    throw new Error('共享计划清单无效');
+  }
+  const scope = 'plan:' + id;
+  const key = await digest(new TextEncoder().encode(scope).buffer);
+  const plan = { id, name: doc.name, sharedWorkspace: workspace, directories: [] };
+  const images = doc.rows.map(row => diskImage(row.entry, row.id, doc.name));
+  return { plan, entries: new Map(doc.rows.map(row => [row.id, row.entry])),
+    group: { name: doc.name, tag: doc.name, scope, key, images, sharedWorkspace: workspace } };
+}
+
+export function latestPlan(app: App): Plan | undefined {
+  return recent(recentKey(app))[0];
+}
+
+function recentKey(app: App): string {
+  return 'framesift.plans.' + (app.project?.id ?? 'local');
+}
+
+export function rememberPlan(app: App, plan: Plan): void {
+  const key = recentKey(app);
+  localStorage.setItem(key, JSON.stringify([plan, ...recent(key).filter(p => p.id !== plan.id)]));
+}
+
+export async function prepare(plan: Plan, app: App): Promise<Session> {
+  if (plan.sharedWorkspace) return readShared(plan.sharedWorkspace, plan.id);
   const entries = plan.directories.length ? await native<Entry[]>('plan_list', { directories: plan.directories }) : [];
   if (!Array.isArray(entries) || entries.some(e => !e || typeof e.directory !== 'string' ||
     typeof e.key !== 'string' || typeof e.caption !== 'boolean' || !/^[a-f0-9]{64}$/.test(e.id))) throw new Error('终审计划文件列表无效');
-  const images = entries.map(({ directory, key, id, caption }): Picture => {
-    const read = async (text: boolean) => new Blob([await native<ArrayBuffer>('library_read', { directory, key, caption: text, expected: id })]);
-    return { path: directory.replaceAll('\\', '/') + '/' + key, id, tier: '导入', tag: plan.name, animated: false,
-      read: () => read(false), ...(caption ? { readCaption: () => read(true) } : {}) };
-  });
+  const images = entries.map(entry => diskImage(entry, entry.id, plan.name));
   const categories = new Map(gallerySources(app.state.gallery).map(s => [s.id, s]));
   const local: Picture[] = [];
   for (const source of plan.sources ?? []) {
@@ -56,11 +91,12 @@ async function prepare(plan: Plan, app: App): Promise<Session> {
 }
 
 export function planManager(app: App, begin: (session: Session) => Promise<void>) {
-  const key = 'framesift.plans.' + (app.project?.id ?? 'local');
+  const key = recentKey(app);
   const dialog = createDialog('plan', '终审工作计划');
   dialog.insertAdjacentHTML('beforeend', `
     <div class="panel-body stack">
       <label class="field">工作计划<select id="plan-recent"></select></label>
+      <label class="check" hidden><input id="plan-edit" type="checkbox">修改计划名称和来源，保留已有图片的审核进度</label>
       <label class="field">计划名称<input id="plan-name" maxlength="90" placeholder="例如，第一轮精选"></label>
       <div class="stack small" id="plan-gallery">
         <div class="row spaced"><strong>${app.project ? '工作区图库' : '本机图库'} · 视频与图片</strong>
@@ -83,6 +119,8 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
     </div>`);
   const field = <T extends HTMLElement>(id: string) => query<T>(dialog, '#plan-' + id);
   const select = field<HTMLSelectElement>('recent');
+  const edit = field<HTMLInputElement>('edit');
+  edit.onchange = () => { if (edit.checked) render(); else choose(); };
   const name = field<HTMLInputElement>('name');
   const input = field<HTMLInputElement>('input');
   const info = field('info');
@@ -181,10 +219,12 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   }
 
   function render(): void {
-    const existing = !!select.value;
+    const existing = !!select.value && !edit.checked;
+    edit.parentElement!.hidden = !select.value || !!saved.find(p => p.id === select.value)?.sharedWorkspace;
+    edit.disabled = working;
     select.disabled = close.disabled = working;
     field('sources').hidden = existing;
-    field('gallery').hidden = !categories.length;
+    field('gallery').hidden = !categories.length || existing && !sources.length;
     all.hidden = existing;
     all.disabled = working;
     all.textContent = sources.length === categories.length ? '取消全选' : '全选';
@@ -201,8 +241,14 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
       check.checked = paths.some(p => p.toLowerCase() === check.value.toLowerCase());
     }
     name.disabled = add.disabled = input.disabled = append.disabled = existing || working;
-    start.disabled = working || !name.value.trim() || (!sources.length && !paths.length && !input.value.trim());
-    start.textContent = existing ? '继续终审' : '开始终审';
+    start.disabled = working || !name.value.trim() || (!existing && !sources.length && !paths.length && !input.value.trim());
+    start.textContent = existing ? '继续终审' : edit.checked ? '更新并继续终审' : '开始终审';
+    const shared = saved.find(p => p.id === select.value)?.sharedWorkspace;
+    if (shared) {
+      field('summary').textContent = 'MCP 共享计划';
+      field('paths').replaceChildren(element('p', 'source-line', shared));
+      return;
+    }
     field('paths').replaceChildren(...paths.map((path, i) => {
       const row = element('div', 'row source-line', '');
       const remove = button('plan-remove-' + i, '移除', 'table-link');
@@ -215,6 +261,7 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   }
 
   function choose(): void {
+    edit.checked = false;
     const plan = saved.find(p => p.id === select.value);
     paths = plan?.directories ?? [];
     sources = plan?.sources ?? [];
@@ -241,15 +288,16 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
     if (directories) include(directories);
   });
   start.onclick = () => run(app, async () => {
-    if (!select.value && input.value.trim()) include([input.value]);
-    const plan = saved.find(p => p.id === select.value) ?? { id: crypto.randomUUID(), name: name.value.trim(), directories: paths, sources };
+    if ((!select.value || edit.checked) && input.value.trim()) include([input.value]);
+    const existing = saved.find(p => p.id === select.value);
+    const plan = existing && !edit.checked ? existing : { id: existing?.id ?? crypto.randomUUID(), name: name.value.trim(), directories: paths, sources };
     working = true;
     render();
     info.textContent = '正在读取图片清单…';
     try {
       const session = await prepare(plan, app);
       await begin(session);
-      localStorage.setItem(key, JSON.stringify([plan, ...saved.filter(p => p.id !== plan.id)]));
+      rememberPlan(app, plan);
       dialog.close();
     } catch (error) {
       info.textContent = String(error);
@@ -259,20 +307,28 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
     }
   });
 
-  return (initial: string[], ids: string[]) => {
+  function openPlan(initial: string[], ids: string[], editing: string): void {
     videoChoices();
     libraryChoices();
     saved = recent(key);
-    select.replaceChildren(new Option('新建计划', ''), ...saved.map(p => new Option(p.name + ' · ' + (p.sources?.length ?? 0) + ' 类 / ' + p.directories.length + ' 个目录', p.id)));
+    select.replaceChildren(new Option('新建计划', ''), ...saved.map(p => new Option(p.sharedWorkspace ? p.name + ' · MCP 共享' : p.name + ' · ' + (p.sources?.length ?? 0) + ' 类 / ' + p.directories.length + ' 个目录', p.id)));
+    select.value = editing;
     choose();
-    sources = categories.filter(s => ids.includes(s.id)).map(({ id, name }) => ({ id, name }));
-    include(initial);
+    if (editing) {
+      edit.checked = true;
+      render();
+    } else {
+      sources = categories.filter(s => ids.includes(s.id)).map(({ id, name }) => ({ id, name }));
+      include(initial);
+    }
     dialog.showModal();
     dialog.scrollTop = 0;
-  };
+  }
+  return { create: (paths: string[], ids: string[]) => openPlan(paths, ids, ''), edit: (id: string) => openPlan([], [], id) };
 }
 
 export async function exportPlan(session: Session | null, approved: Picture[], marks: Decisions, name: string, directory: string,
+  check: { workspace: string; scope: string; revision: number } | null,
   report: (done: number, total: number) => void): Promise<string> {
   if (!name.trim()) throw new Error('请填写导出文件夹名称');
   if (!directory) throw new Error('请先选择输出位置');
@@ -294,7 +350,7 @@ export async function exportPlan(session: Session | null, approved: Picture[], m
       const header = JSON.stringify({ token, stem, caption }) + '\n';
       await native<void>('plan_append', await new Blob([header, png]).arrayBuffer());
     }
-    return await native<string>('plan_export', { token, items });
+    return await native<string>('plan_export', { token, items, check });
   } catch (error) {
     await native<void>('plan_cancel', { token });
     throw error;

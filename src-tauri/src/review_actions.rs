@@ -87,6 +87,17 @@ pub struct Export {
     tag: Option<String>,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(deny_unknown_fields)]
+pub struct FolderExport {
+    session: String,
+    revision: u64,
+    /// Existing parent directory. The named child must not exist.
+    directory: PathBuf,
+    name: String,
+}
+
 struct Session {
     group: Group,
     undo: Vec<Marks>,
@@ -205,9 +216,17 @@ fn save(group: &Group, progress: &mut Progress, marks: Marks) -> Result<(), Stri
 
 impl Sessions {
     pub fn open(&self, input: Open) -> Result<Value, String> {
+        self.replace(review_inputs::collect(input)?)
+    }
+
+    pub fn open_plan(&self, input: crate::shared_plan::Open) -> Result<Value, String> {
+        self.replace(vec![crate::shared_plan::group(input)?])
+    }
+
+    fn replace(&self, queue: Vec<Group>) -> Result<Value, String> {
         let mut sessions = HashMap::new();
         let mut groups = Vec::new();
-        for group in review_inputs::collect(input)? {
+        for group in queue {
             let id = Uuid::new_v4().to_string();
             let progress = state::read(&group.workspace, &group.scope)?;
             groups.push(summary(&id, &group, &progress));
@@ -358,6 +377,45 @@ impl Sessions {
             s.last_revision = p.revision;
             s.undo.clear();
             Ok(summary(&request.session, &s.group, &p))
+        })
+    }
+
+    pub fn export_folder(&self, request: FolderExport) -> Result<Value, String> {
+        use crate::plan::{self, Approved, Revision};
+        self.access(&request.session, |s, p| {
+            state::check_revision(&p, request.revision)?;
+            let mut items = Vec::new();
+            let mut output = plan::begin(request.directory, request.name)?;
+            let mut reader = MediaReader::default();
+            let mut count = 0;
+            for item in &s.group.pictures {
+                if status(&p,item) != Decision::Accepted {continue;}
+                let rect = p.mark(&item.id).and_then(|m|m.crop);
+                if item.animated && rect.is_some() { return Err("动图不能裁剪".into()); }
+                count += 1;
+                if let Some(entry) = &item.planned {
+                    items.push(Approved {entry:entry.clone(),crop:rect});
+                } else {
+                    let bytes=reader.bytes(item)?;
+                    let stem=format!("FrameSift_{count:04}");
+                    let (data,ext)=if let Some(rect)=rect {
+                        (png(&crop(&decoded(item,&bytes)?,rect)?)?,"png".to_owned())
+                    } else {(bytes,item.extension())};
+                    std::fs::write(output.temp.path().join(format!("{stem}.{ext}")),data).map_err(|e|e.to_string())?;
+                    output.used.insert(stem.to_lowercase());
+                    if item.member.is_none() {
+                        let txt=item.file.with_extension("txt");
+                        if txt.try_exists().map_err(|e|e.to_string())? {
+                            let mut file=review_inputs::regular(&txt)?;
+                            let mut dest=std::fs::File::create_new(output.temp.path().join(format!("{stem}.txt"))).map_err(|e|e.to_string())?;
+                            std::io::copy(&mut file,&mut dest).map_err(|e|e.to_string())?;
+                        }
+                    }
+                }
+            }
+            let check=Revision{workspace:s.group.workspace.clone(),scope:s.group.scope.clone(),revision:p.revision};
+            let path=plan::export(output,items,Some(check))?;
+            Ok(json!({"count":count,"path":path,"revision":p.revision}))
         })
     }
 

@@ -12,7 +12,7 @@ export interface Picture {
   path: string; tag: string; tier: Tier; id: string; animated: boolean;
   caption?: Blob; readCaption?: () => Promise<Blob>; read: () => Promise<Blob>;
 }
-export interface Group { name: string; tag: string; images: Picture[]; key: string; scope: string }
+export interface Group { sharedWorkspace?: string; name: string; tag: string; images: Picture[]; key: string; scope: string }
 export interface Mark { decision: '通过' | '拒绝' | '待审'; crop: Rect | null }
 export type Decisions = Record<string, Mark>;
 
@@ -99,7 +99,7 @@ export async function batches(inputs: readonly ReviewInput[], label: string, sig
   const folders = new Map<string, ReviewInput[]>();
   for (const item of inputs) {
     const parts = item.path.split('/');
-    if (parts.some(part => ['.framesift', '.web-review', '.git', '__MACOSX'].includes(part))) continue;
+    if (parts.some(part => ['.framesift', '.framesift-plans', '.web-review', '.git', '__MACOSX'].includes(part))) continue;
     if (!image.test(item.path) && !/\.zip$/i.test(item.path)) continue;
     const parent = parts.slice(0, -1).join('/');
     const entries = folders.get(parent) ?? [];
@@ -142,7 +142,7 @@ async function collect(inputs: readonly ReviewInput[], label: string, signal: Ab
   }
   for (const input of paths) {
     const { parts, path } = input;
-    if (parts.includes('.framesift') || parts.includes('.web-review') || parts.includes('__MACOSX')) continue;
+    if (parts.includes('.framesift') || parts.includes('.framesift-plans') || parts.includes('.web-review') || parts.includes('__MACOSX')) continue;
     if (!image.test(path) && !/\.zip$/i.test(path)) continue;
     let tier: Tier = '导入';
     let tag = label;
