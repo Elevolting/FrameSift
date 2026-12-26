@@ -310,6 +310,20 @@ tbody tr:last-child td { border-bottom: 0; }
 .gallery-image-button img { width: 100%; height: auto; }
 .gallery-image-button:focus-visible { outline-offset: -3px; }
 .gallery-meta { padding: 9px 10px; }
+.gallery-meta .table-link { font-size: 12px; }
+.gallery-delete { color: var(--danger); }
+.gallery-location, #confirm-action .panel-body { overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
+.gallery-location { padding: 12px; border-radius: var(--radius); background: var(--wash); font-size: 13px; }
+.gallery-location .grow { flex-basis: 180px; }
+#gallery-preview .preview-large { max-height: 48dvh; }
+#library-preview p { user-select: text; }
+#plan-library { max-height: 26vh; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); }
+#plan-library .check { overflow-wrap: anywhere; padding: 5px; }
+#plan-library .check:hover { background: var(--wash); }
+#plan-library input { accent-color: var(--plum); }
+#plan-library .plan-child { padding-left: 25px; }
+#plan-library .source-name { -webkit-line-clamp: 3; }
+#plan-library .table-link { font-size: 12px; }
 .preview-large { max-height: 65dvh; max-width: 100%; margin-inline: auto; object-fit: contain; }
 .directory-card, .role-library-row { display: flex; align-items: center; gap: 10px; background: var(--wash); padding: 10px; border: 1px solid var(--line-soft); border-radius: 6px; }
 .dialog { padding: 0; width: min(650px, calc(100% - 28px)); max-height: 90dvh; overflow: auto; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: #fff; box-shadow: 0 16px 60px #17102129; }

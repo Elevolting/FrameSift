@@ -1,4 +1,6 @@
 import { open } from '@tauri-apps/plugin-dialog';
+import { folders, desktopLibrary } from '../core/library';
+import { joinFile } from './gallery-location';
 import { digest } from '../core/image-review';
 import type { Decisions, Group, Picture } from '../core/image-review';
 import { native } from '../core/runtime';
@@ -41,6 +43,10 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
     <div class="panel-body stack">
       <label class="field">工作计划<select id="plan-recent"></select></label>
       <label class="field">计划名称<input id="plan-name" maxlength="90" placeholder="例如，第一轮精选"></label>
+      <div class="stack small" id="plan-sources">
+        <strong>从图库勾选文件夹</strong>
+        <div id="plan-library"></div>
+      </div>
       <div class="stack small">
         <div class="row spaced"><strong>来源文件夹</strong><button class="btn" id="plan-add">选择文件夹（可多选）</button></div>
         <div class="row"><label class="field grow"><input id="plan-input" placeholder="粘贴文件夹的完整路径" aria-label="文件夹路径"></label>
@@ -64,9 +70,76 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   let working = false;
   let saved: Plan[] = [];
 
+  function libraryChoices(): void {
+    const container = field('library');
+    container.replaceChildren();
+    const roots = folders();
+    if (typeof app.project?.root === 'string') {
+      for (const sub of ['captures', 'gallery']) roots.push(joinFile(app.project.root, sub));
+    }
+    if (typeof app.state.directory === 'string') roots.push(app.state.directory);
+    if (!roots.length) container.append(element('p', 'muted', '图库还没有关联目录，可在下方选择文件夹。'));
+    function option(id: string, path: string, title: string): HTMLLabelElement {
+      const label = element('label', 'check grow', '');
+      const check = element('input', '', '');
+      check.type = 'checkbox';
+      check.id = id;
+      check.value = path;
+      label.title = path;
+      check.onchange = () => {
+        if (check.checked) include([path]);
+        else { paths = paths.filter(p => p.toLowerCase() !== path.toLowerCase()); render(); }
+      };
+      label.append(check, element('span', 'source-name', title));
+      return label;
+    }
+    [...new Set(roots)].forEach((path, index) => {
+      const row = element('div', 'row', '');
+      const children = element('div', 'plan-child', '');
+      children.hidden = true;
+      const toggle = button('plan-expand-' + index, '选子目录', 'table-link');
+      toggle.onclick = async () => {
+        if (!children.hidden) {
+          children.hidden = true;
+          toggle.textContent = '选子目录';
+          return;
+        }
+        toggle.disabled = true;
+        try {
+          const { files } = await desktopLibrary(path);
+          const counts = new Map<string, number>();
+          for (const file of files) {
+            const parts = file.path.split('/');
+            for (let end = 1; end < parts.length; end++) {
+              const dir = parts.slice(0, end).join('/');
+              counts.set(dir, (counts.get(dir) ?? 0) + 1);
+            }
+          }
+          children.replaceChildren(...[...counts].map(([dir, count], j) =>
+            option('plan-child-' + index + '-' + j, joinFile(path, dir), dir + ' · ' + count + ' 张')));
+          if (!counts.size) children.append(element('p', 'muted', '没有包含图片的子目录'));
+          toggle.textContent = '收起';
+          render();
+        } catch (error) {
+          children.replaceChildren(element('p', 'error-text', String(error)));
+        } finally {
+          toggle.disabled = false;
+          children.hidden = false;
+        }
+      };
+      row.append(option('plan-root-' + index, path, path), toggle);
+      container.append(row, children);
+    });
+  }
+
   function render(): void {
     const existing = !!select.value;
     select.disabled = close.disabled = working;
+    field('sources').hidden = existing;
+    for (const check of field('library').querySelectorAll('input')) {
+      check.disabled = working || existing;
+      check.checked = paths.some(p => p.toLowerCase() === check.value.toLowerCase());
+    }
     name.disabled = add.disabled = input.disabled = append.disabled = existing || working;
     start.disabled = working || !name.value.trim() || (!paths.length && !input.value.trim());
     start.textContent = existing ? '继续终审' : '开始终审';
@@ -126,6 +199,7 @@ export function planManager(app: App, begin: (session: Session) => Promise<void>
   });
 
   return (initial: string[]) => {
+    libraryChoices();
     saved = recent(key);
     select.replaceChildren(new Option('新建计划', ''), ...saved.map(p => new Option(p.name + ' · ' + p.directories.length + ' 个目录', p.id)));
     choose();

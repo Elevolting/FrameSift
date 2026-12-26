@@ -53,6 +53,12 @@
 
 ---
 
+## 1.4.1 · Image locations, deletion and review sources
+
+- Click a gallery preview to see its location. On Windows, FrameSift checks the export manifest and verifies PNG content before offering to copy the path or select the image in Explorer. The source video has its own shortcut when available. If a local gallery image has no known copy, search a folder for the same PNG or save and reveal a new copy.
+- Local gallery deletion leaves exports and source videos untouched. Undo is available while the notification is open. Removing a project entry keeps its file. In linked Windows folders, confirmed file deletion sends the image to the Recycle Bin and keeps the matching TXT. Unlinking a folder leaves all files in place.
+- Select linked gallery folders and subfolders directly in a new review plan. For quick review, choose one or more video sources from the gallery picker on the review page.
+
 ## 1.4.0 · External datasets and review plans
 
 ### Review an existing dataset on Windows

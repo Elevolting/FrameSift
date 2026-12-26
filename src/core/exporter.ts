@@ -444,6 +444,9 @@ export async function exportDesktopDirectory(directory: string, items: readonly 
       } else {
         await writeDesktopPair(target, first.png);
       }
+      if (prefix === null) {
+        for (const item of batch) localStorage.setItem('framesift.export.' + item.id, directory);
+      }
       written += batch.length;
     } catch (error) {
       throw new Error(`此前批次已写入 ${written} 对文件，当前批次导出失败：${String(error)}`, { cause: error });

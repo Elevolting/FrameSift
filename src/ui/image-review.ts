@@ -7,7 +7,7 @@ import { clamp, dragRect } from '../core/crop-math';
 import type { GalleryItem, Point, Rect } from '../core/types';
 import { projectName } from '../core/exporter';
 import { chooseDesktopDirectory, desktop, native } from '../core/runtime';
-import { button, confirmAction, query, run, sectionHeading } from './common';
+import { button, confirmAction, createDialog, element, query, run, sectionHeading } from './common';
 import type { App } from './common';
 
 export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFile[]) => void) {
@@ -42,6 +42,7 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
       <aside class="panel">
         <header class="panel-head"><h2>审核队列</h2><span class="mono muted" id="proof-state"></span></header>
         <div class="panel-body stack">
+          <button class="btn wide" id="proof-pick">从图库选择</button>
           <button class="btn plum wide" id="proof-plan" ${desktop ? '' : 'hidden'}>新建 / 继续工作计划</button>
           <div class="row" id="proof-quick">
             <button class="btn flex" id="proof-open">图片 / ZIP</button>
@@ -169,7 +170,7 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
     control('prev').disabled = busy || index === 0;
     control('next').disabled = busy || index + 1 >= list.length;
     control('crop').disabled = control('export').disabled = busy || !yes;
-    control('start').disabled = control('library').disabled = busy;
+    control('pick').disabled = control('start').disabled = control('library').disabled = busy;
     control('pending').disabled = busy || !total;
     control('again').disabled = busy || !no;
     control('pending').textContent = revisit ? '全部图片' : next?.tier === '备选' ? '继续备选' : '回到待审';
@@ -314,7 +315,69 @@ export function imageReview(root: HTMLElement, app: App, crop: (files: LibraryFi
     if (path) { parent.value = path; render(); }
   });
   control('start').onclick = () => desktop ? plan([]) : control('folder').click();
-  control('library').onclick = () => app.go('gallery');
+  function chooseGallery(): void {
+    const dialog = createDialog('proof-sources', '从图库选择');
+    const content = element('div', 'panel-body stack', '');
+    if (desktop) {
+      const linked = button('proof-linked', '勾选图库文件夹，建立终审计划', 'btn plum');
+      linked.onclick = () => { dialog.close(); plan([]); };
+      content.append(linked);
+    }
+    const all = app.state.gallery;
+    const choices = new Map<string, GalleryItem[]>();
+    for (const item of all) {
+      const id = item.source.kind === 'image' ? 'images' : item.source.id;
+      const group = choices.get(id) ?? [];
+      group.push(item);
+      choices.set(id, group);
+    }
+    const label = app.project ? '工作区图库' : '本机图库';
+    const send = button('proof-send-local', '快速终审所选图片', 'btn ink');
+    const list = element('div', 'stack small', '');
+    const selected = new Set<string>();
+    const select = button('proof-select-all', '全选', 'table-link');
+    const header = element('div', 'row spaced', '');
+    header.append(element('strong', '', label + ' · ' + all.length + ' 张'), select);
+    function update(): void {
+      select.textContent = selected.size === choices.size && selected.size ? '取消全选' : '全选';
+      send.disabled = !selected.size;
+      send.textContent = '快速终审 · ' + [...selected].reduce((n, id) => n + choices.get(id)!.length, 0) + ' 张';
+    }
+    [...choices].forEach(([id, items], index) => {
+      const check = element('input', '', '');
+      check.type = 'checkbox';
+      check.id = 'proof-source-' + index;
+      check.value = id;
+      check.onchange = () => {
+        if (check.checked) selected.add(id);
+        else selected.delete(id);
+        update();
+      };
+      const row = element('label', 'check', '');
+      row.append(check, element('span', 'grow', id === 'images' ? '图片裁剪' : items[0]!.source.name),
+        element('span', 'mono muted', items.length + ' 张'));
+      list.append(row);
+    });
+    select.onclick = () => {
+      const include = selected.size !== choices.size;
+      selected.clear();
+      for (const check of list.querySelectorAll('input')) {
+        check.checked = include;
+        if (include) selected.add(check.value);
+      }
+      update();
+    };
+    update();
+    send.onclick = () => {
+      dialog.close();
+      run(app, () => fromGallery([...selected].flatMap(id => choices.get(id)!)));
+    };
+    content.append(header, list, send);
+    dialog.append(content);
+    dialog.onclose = () => dialog.remove();
+    dialog.showModal();
+  }
+  control('library').onclick = control('pick').onclick = chooseGallery;
   control('crop').onclick = () => {
     const decisions = marks;
     crop(approved().map(item => ({ path: item.path.split('/').at(-1)!, load: async () => {

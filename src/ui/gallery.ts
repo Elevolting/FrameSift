@@ -1,3 +1,4 @@
+import { galleryLocation } from './gallery-location';
 import type { LibraryFile } from '../core/library';
 import { desktop, native } from '../core/runtime';
 import { library, localOutput } from './library';
@@ -279,31 +280,42 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
     run(app, () => app.openSource(item.source, item.time));
   }
 
+  function removeAction(item: GalleryItem, id: string): HTMLButtonElement {
+    const remove = button(id, app.project ? '移出图库' : '删除图库图片', 'table-link gallery-delete');
+    remove.onclick = () => run(app, async () => {
+      const target = item.source.name + ' · ' + clock(item.time);
+      const message = app.project ? '从工作区图库移除这张记录？磁盘文件会保留。'
+        : '删除应用内的这张图片？如果没有导出，可能是唯一副本。源视频和已导出文件会保留。';
+      if (!await confirmAction(message + '\n' + target)) return;
+      await app.storage.deleteGallery(item.id);
+      await app.refreshGallery();
+      if (app.project) return app.notice('已移出工作区图库，磁盘文件保留。', 'ok');
+      const undo = button('gallery-undo-' + item.id, '撤销删除', 'btn');
+      undo.onclick = () => run(app, async () => {
+        await app.saveGallery([item], 'gallery');
+        undo.closest('.notice')?.remove();
+      });
+      app.notice('已删除本机图库图片 · ' + target, 'ok', undo);
+    });
+    return remove;
+  }
+
   function preview(item: GalleryItem): void {
     clearURLs(previewURLs);
     const image = blobImage(item.png, item.label, 'preview-large', previewURLs);
     const meta = element('div', 'row wrap', '');
     meta.append(rolePill(item.label, item.color), element('span', 'mono muted', `${item.width} × ${item.height} px · ${clock(item.time)}`), duplicateBadge(item));
-    const file = element('p', 'muted', item.source.name);
+    const file = galleryLocation(app, item);
     const actions = element('div', 'row wrap', '');
     const back = button('preview-jump', '跳回源帧', 'btn plum');
     back.onclick = () => jump(item);
     const download = button('preview-download', '下载 PNG', 'btn');
     download.onclick = () => savePNG(item, app.project, items.indexOf(item) + 1);
-    const remove = button('preview-delete', '移出图库', 'btn');
-    remove.onclick = async () => {
-      if (!await confirmAction('移出这张图库图像？')) return;
-      run(app, async () => {
-        await app.storage.deleteGallery(item.id);
-        await app.refreshGallery();
-        app.notice('已移出图库', 'ok');
-      });
-    };
+    const remove = removeAction(item, 'preview-delete');
     const one = button('preview-crop', 'AI 裁剪', 'btn');
     one.onclick = () => { modal.close(); crop([input(item)]); };
     if (item.source.kind !== 'image') actions.append(back);
     actions.append(one, download, remove);
-    locate(item, actions, 'preview-reveal');
     body.replaceChildren(image, meta);
     if (item.provenance) {
       const { edited, uncertain, originalBox, finalBox } = item.provenance;
@@ -352,9 +364,16 @@ export function gallery(root: HTMLElement, app: App, review: ReturnType<typeof i
       const back = button('gallery-jump-' + item.id, '跳回源帧', 'table-link');
       back.onclick = () => jump(item);
       details.append(file);
-      if (item.source.kind !== 'image') details.append(back);
-      locate(item, details, 'gallery-reveal-' + item.id);
-      meta.append(row, details);
+      const links = element('div', 'row wrap spaced', '');
+      if (item.source.kind !== 'image') links.append(back);
+      if (app.project) locate(item, links, 'gallery-reveal-' + item.id);
+      else {
+        const position = button('gallery-path-' + item.id, '查看位置', 'table-link');
+        position.onclick = () => preview(item);
+        links.append(position);
+      }
+      links.append(removeAction(item, 'gallery-remove-' + item.id));
+      meta.append(row, details, links);
       card.append(media, meta);
       return card;
     }));
