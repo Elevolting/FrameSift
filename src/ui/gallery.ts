@@ -4,7 +4,7 @@ import { exportZipSelection } from './zip-export';
 import type { GalleryItem } from '../core/types';
 import { canvasOf, contextOf } from '../core/video';
 import type { App } from './common';
-import { blobImage, button, clearURLs, clock, createDialog, element, query, rolePill, run, sectionHeading, selectOptions } from './common';
+import { confirmAction, blobImage, button, clearURLs, clock, createDialog, element, query, rolePill, run, sectionHeading, selectOptions } from './common';
 
 const PAGE_SIZE = 60;
 const SCAN_CHUNK_SIZE = 12;
@@ -53,7 +53,7 @@ function clusterRoot(parents: readonly number[], index: number): number {
   return index;
 }
 
-export function gallery(root: HTMLElement, app: App) {
+export function gallery(root: HTMLElement, app: App, review: (list: GalleryItem[]) => Promise<void>) {
   root.innerHTML = `
     ${sectionHeading('图库', '按源视频与角色查看已保存的裁剪，或返回原始画面继续取图。')}
     <section class="panel">
@@ -62,7 +62,7 @@ export function gallery(root: HTMLElement, app: App) {
           <label class="field">视频范围<select id="gallery-source"><option value="">全部视频</option></select></label>
           <label class="field">角色<select id="gallery-role"><option value="">全部角色</option></select></label>
         </div>
-        <div class="row"><span id="gallery-count" class="mono muted"></span><button type="button" class="btn plum" id="gallery-folder">${app.project ? '写入数据集' : '导出到目录'}</button><button type="button" class="btn ink" id="gallery-zip">${icon('save')}${app.project ? '导出 ZIP' : '导出当前筛选 ZIP'}</button></div>
+        <div class="row"><span id="gallery-count" class="mono muted"></span><button type="button" class="btn" id="gallery-review">送终审</button><button type="button" class="btn plum" id="gallery-folder">${app.project ? '写入数据集' : '导出到目录'}</button><button type="button" class="btn ink" id="gallery-zip">${icon('save')}${app.project ? '导出 ZIP' : '导出当前筛选 ZIP'}</button></div>
       </header>
       <section class="gallery-quality" aria-labelledby="gallery-quality-title">
         <h2 id="gallery-quality-title">数据集质量与平衡概览</h2>
@@ -99,6 +99,7 @@ export function gallery(root: HTMLElement, app: App) {
   const role = query<HTMLSelectElement>(root, '#gallery-role');
   const count = query(root, '#gallery-count');
   const folder = query<HTMLButtonElement>(root, '#gallery-folder');
+  const sendReview = query<HTMLButtonElement>(root, '#gallery-review');
   const zip = query<HTMLButtonElement>(root, '#gallery-zip');
   const qualityRoles = query(root, '#gallery-quality-roles');
   const resolutionCounts = ['small', 'medium', 'large'].map(size => query(root, `#gallery-resolution-${size}`));
@@ -235,10 +236,10 @@ export function gallery(root: HTMLElement, app: App) {
     const back = button('preview-jump', '跳回源帧', 'btn plum');
     back.onclick = () => jump(item);
     const download = button('preview-download', '下载 PNG', 'btn');
-    download.onclick = () => savePNG(item);
+    download.onclick = () => savePNG(item, app.project, items.indexOf(item) + 1);
     const remove = button('preview-delete', '移出图库', 'btn');
-    remove.onclick = () => {
-      if (!window.confirm('移出这张图库图像？')) return;
+    remove.onclick = async () => {
+      if (!await confirmAction('移出这张图库图像？')) return;
       run(app, async () => {
         await app.storage.deleteGallery(item.id);
         await app.refreshGallery();
@@ -322,7 +323,7 @@ export function gallery(root: HTMLElement, app: App) {
     const duplicateIds = duplicates?.ids;
     items = duplicateOnly.checked && duplicateIds ? scope.filter(item => duplicateIds.has(item.id)) : scope;
     count.textContent = `${items.length} 张`;
-    folder.disabled = zip.disabled = exporting || !items.length;
+    sendReview.disabled = folder.disabled = zip.disabled = exporting || !items.length;
     renderQuality();
     renderScanControls();
     if (items.length) appendPage();
@@ -339,14 +340,15 @@ export function gallery(root: HTMLElement, app: App) {
       if (exporting || !items.length) return;
       const exported = items;
       exporting = true;
-      folder.disabled = zip.disabled = true;
+      sendReview.disabled = folder.disabled = zip.disabled = true;
       try { await send(exported); }
-      finally { exporting = false; folder.disabled = zip.disabled = !items.length; }
+      finally { exporting = false; sendReview.disabled = folder.disabled = zip.disabled = !items.length; }
     });
   }
+  sendReview.onclick = () => exportSelection(review);
   zip.onclick = () => exportSelection(list => exportZipSelection(app, list));
   folder.onclick = () => exportSelection(async list => {
-    await exportFolder(await app.output('dataset'), list);
+    await exportFolder(await app.output('dataset'), list, app.project);
     app.notice(`已导出 ${list.length} 张图库图像 · ${app.project ? '数据集目录' : '本地目录'}`, 'ok');
   });
   modal.onclose = () => {

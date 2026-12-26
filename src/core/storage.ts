@@ -129,6 +129,10 @@ export async function createStorage(project: Project | null) {
     getDirectory: () => transact<Directory | undefined>('files', 'readonly', store => store.get('directory')),
     putDirectory: (directory: Directory) => transact('files', 'readwrite', store => store.put(directory, 'directory')),
     resetDirectory: () => transact('files', 'readwrite', store => store.delete('directory')),
+    imageReview: (key: string) => transact<import('./image-review').Decisions | undefined>('files', 'readonly',
+      store => store.get('image-review:' + key)),
+    setImageReview: (key: string, marks: import('./image-review').Decisions) =>
+      transact('files', 'readwrite', store => store.put(marks, 'image-review:' + key)),
     getReviewSessions: () => transact<ReviewSession[]>('review_sessions', 'readonly', store => store.getAll()),
     getReviewSession: (id: string) => transact<ReviewSession | undefined>('review_sessions', 'readonly', store => store.get(id)),
     putReviewSession: (session: ReviewSession) => transact<IDBValidKey>('review_sessions', 'readwrite', store => store.put(session)),

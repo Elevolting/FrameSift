@@ -48,6 +48,7 @@ fn io_error(action: &'static str, path: &Path, source: io::Error) -> ExportError
 #[derive(Deserialize)]
 struct Destination {
     directory: PathBuf,
+    prefix: Option<String>,
     #[serde(flatten)]
     frame: Frame,
     batch: Option<Batch>,
@@ -135,6 +136,7 @@ enum RoleKey {
 #[derive(Default)]
 struct Dataset {
     occupied: HashSet<String>,
+    sequences: HashMap<String, u64>,
     claimed: HashSet<String>,
     roles: HashMap<RoleKey, String>,
     training: BTreeMap<String, HashMap<RoleKey, usize>>,
@@ -144,8 +146,12 @@ struct Dataset {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FramePair {
-    png_path: PathBuf,
+    pub(crate) png_path: PathBuf,
     txt_path: PathBuf,
+}
+
+pub(crate) fn invalid_review_name(name: &str) -> bool {
+    component(name, "终审标签").is_err()
 }
 
 fn component(value: &str, label: &str) -> Result<(), ExportError> {
@@ -230,7 +236,24 @@ fn role_key(id: &Option<String>, label: &str) -> RoleKey {
     }
 }
 
+fn sequence(name: &str) -> Option<(String, u64)> {
+    let (prefix, digits) = name.rsplit_once('_')?;
+    if !(4..=12).contains(&digits.len())
+        || (digits.len() > 4 && digits.starts_with('0'))
+        || !digits.bytes().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((prefix.to_lowercase(), digits.parse().ok()?))
+}
+
 fn record_row(mut dataset: Dataset, row: ManifestRow<'_>) -> Dataset {
+    if let Some((prefix, n)) = Path::new(row.file_name.as_ref())
+        .file_stem().and_then(|s| s.to_str()).and_then(sequence)
+    {
+        let last = dataset.sequences.entry(prefix).or_default();
+        *last = (*last).max(n);
+    }
     let role = role_key(&row.role_id, &row.role);
     let folder = row
         .file_name
@@ -401,6 +424,7 @@ fn write_pair(
     role: &str,
     frame: &Frame,
     png: &[u8],
+    numbering: Option<(&str, u64)>,
 ) -> Result<FramePair, ExportError> {
     let sub = root.join(role);
     match fs::create_dir(&sub) {
@@ -424,7 +448,14 @@ fn write_pair(
         )));
     }
     loop {
-        let name = allocate(&frame.stem, &names(&directory)?);
+        let occupied = names(&directory)?;
+        let name = match numbering {
+            None => allocate(&frame.stem, &occupied),
+            Some((prefix, first)) => (first..)
+                .map(|n| format!("{prefix}_{n:04}"))
+                .find(|stem| !["png", "txt"].iter().any(|ext| occupied.contains(&format!("{stem}.{ext}").to_lowercase())))
+                .ok_or_else(|| ExportError::Invalid("导出序号已用尽".into()))?,
+        };
         let png_name = format!("{name}.png");
         let txt_name = format!("{name}.txt");
         let png_path = directory.join(&png_name);
@@ -526,9 +557,13 @@ fn export(destination: Destination, png: &[u8]) -> Result<FramePair, ExportError
             &destination.frame.role,
             &destination.frame,
             png,
+            None,
         );
     }
 
+    if let Some(prefix) = &destination.prefix {
+        component(prefix, "项目名称")?;
+    }
     let manifest_path = root.join(MANIFEST_NAME);
     let config_path = root.join(DATASET_CONFIG_NAME);
     let has_config = regular_file_exists(&config_path)?;
@@ -550,7 +585,10 @@ fn export(destination: Destination, png: &[u8]) -> Result<FramePair, ExportError
             .as_ref()
             .expect("manifest was checked for each frame");
         let role = role_folder(&dataset, frame, metadata);
-        let pair = match write_pair(&root, original, &role, frame, png) {
+        let numbering = destination.prefix.as_deref().map(|prefix| {
+            (prefix, dataset.sequences.get(&prefix.to_lowercase()).copied().unwrap_or(0) + 1)
+        });
+        let pair = match write_pair(&root, original, &role, frame, png, numbering) {
             Ok(pair) => pair,
             Err(error) if pairs.is_empty() => return Err(error),
             Err(error) => {
@@ -723,6 +761,37 @@ pub(crate) fn save_new_zip(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Deserialize)]
+struct ProjectZip {
+    directory: PathBuf,
+    prefix: String,
+}
+
+pub(crate) fn project_zip(directory: &Path, prefix: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    component(prefix, "项目名称").map_err(|e| e.to_string())?;
+    let root = crate::workspace::root(directory)?;
+    let _guard = EXPORT_LOCK.lock().map_err(|e| e.to_string())?;
+    let prefix_key = prefix.to_lowercase();
+    let last = names(&root).map_err(|e| e.to_string())?.iter()
+        .filter_map(|name| name.strip_suffix(".zip").and_then(sequence))
+        .filter_map(|(key, n)| (key == prefix_key).then_some(n)).max().unwrap_or(0);
+    let name = format!("{prefix}_{:04}.zip", last + 1);
+    save_new_zip(&root.join(&name), bytes)?;
+    Ok(directory.join(name))
+}
+
+#[tauri::command]
+pub(crate) async fn save_project_zip(request: Request<'_>) -> Result<PathBuf, String> {
+    let InvokeBody::Raw(payload) = request.body() else {
+        return Err("缺少项目 ZIP 数据".into());
+    };
+    let split = payload.iter().position(|&b| b == b'\n').ok_or("缺少项目 ZIP 文件头")?;
+    let target: ProjectZip = serde_json::from_slice(&payload[..split]).map_err(|e| e.to_string())?;
+    let bytes = payload[split + 1..].to_vec();
+    tauri::async_runtime::spawn_blocking(move || project_zip(&target.directory, &target.prefix, &bytes))
+        .await.map_err(|e| e.to_string())?
+}
+
 fn write_zip(path: &Path, bytes: &[u8]) -> Result<(), ExportError> {
     persist_file(stage_zip(path, bytes)?, path)
 }
@@ -859,6 +928,28 @@ mod tests {
             assert_eq!(fs::read_to_string(&pair.txt_path).unwrap(), TEST_CAPTION);
         }
         assert!(!root.path().join(MANIFEST_NAME).exists());
+    }
+
+    #[test]
+    fn project_exports_number_pairs_and_archives_without_clobbering() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(sequence("春日_测试_001000000"), None);
+        assert_eq!(sequence("春日_测试_10000"), Some(("春日_测试".into(), 10000)));
+        for n in [1, 3, 4] {
+            let mut request = destination(root.path(), Some(manifest_metadata()));
+            request.prefix = Some("春日_测试".into());
+            let pair = export(request, TEST_PNG).unwrap();
+            assert!(pair.png_path.ends_with(format!("春日_测试_{n:04}.png")));
+            assert!(pair.txt_path.ends_with(format!("春日_测试_{n:04}.txt")));
+            if n == 1 {
+                fs::write(pair.txt_path.with_file_name("春日_测试_0002.txt"), "keep").unwrap();
+            }
+        }
+        for n in 1..=2 {
+            let file = project_zip(root.path(), "春日_测试", b"zip").unwrap();
+            assert!(file.ends_with(format!("春日_测试_{n:04}.zip")));
+        }
+        assert!(project_zip(root.path(), "../out", b"zip").is_err());
     }
 
     #[test]

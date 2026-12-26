@@ -211,16 +211,20 @@ fn capture(
             .as_slice(),
         Some(rev),
     )?;
+    let project = if workspace.ends_with(".framesift") { workspace.parent().ok_or("缺少工作区")? } else { &workspace };
+    let prefix = project.file_name().and_then(|s| s.to_str()).unwrap_or("FrameSift");
+    destination["prefix"] = json!(prefix);
     destination["directory"] = json!(output.dataset);
     let pair = fs_export::export_local(destination.clone(), &frame.png)
         .map_err(|e| format!("已存入图库 {id}，训练集写入失败：{e}"))?;
+    destination["prefix"] = Value::Null;
+    destination["stem"] = json!(pair.png_path.file_stem().ok_or("缺少文件名")?.to_string_lossy());
     let zip = fs_export::single_archive(&output.cache, destination, &frame.png)
         .map_err(|e| format!("已写入图库和训练集，打包失败：{e}"))?;
-    let archive = format!("{id}.zip");
-    workspace::save(&output.exports, archive.clone(), &zip, None)
+    let archive = fs_export::project_zip(&output.exports, prefix, &zip)
         .map_err(|e| format!("已写入图库和训练集，ZIP 写入失败：{e}"))?;
     Ok(
-        json!({"workspace":workspace,"data":path,"image":path.join(file),"dataset":pair,"archive":output.exports.join(archive),"cache":output.cache,"pts":frame.pts,"rect":frame.rect}),
+        json!({"workspace":workspace,"data":path,"image":path.join(file),"dataset":pair,"archive":archive,"cache":output.cache,"pts":frame.pts,"rect":frame.rect}),
     )
 }
 

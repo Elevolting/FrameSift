@@ -1,5 +1,5 @@
 export type Protocol = 'openai' | 'gemini';
-export type Page = 'workbench' | 'extract' | 'gallery' | 'files' | 'settings';
+export type Page = 'workbench' | 'extract' | 'review' | 'gallery' | 'files' | 'settings';
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
 

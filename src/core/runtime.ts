@@ -19,6 +19,7 @@ interface VideoResult {
   height: number;
   displaySize?: Size;
   fps: number;
+  hasAudio: boolean;
   startTime: number;
   rotation: number;
   duration: number;
@@ -142,7 +143,7 @@ export async function prepareDesktopVideo(path: string, workspace: string | null
       (video.displaySize !== undefined && (!video.displaySize ||
         ![video.displaySize.width, video.displaySize.height].every(value => Number.isSafeInteger(value) && value > 0))) ||
       ![video.fps, video.duration].every(value => Number.isFinite(value) && value > 0) ||
-      !Number.isFinite(video.startTime) || !Number.isInteger(video.rotation) ||
+      typeof video.hasAudio !== 'boolean' || !Number.isFinite(video.startTime) || !Number.isInteger(video.rotation) ||
       typeof video.codec !== 'string' || typeof video.pixFmt !== 'string' || typeof video.container !== 'string' ||
       (video.colorSpace !== null && typeof video.colorSpace !== 'string')) {
     throw new TypeError(`桌面解码器返回的视频信息无效（${path}）`);

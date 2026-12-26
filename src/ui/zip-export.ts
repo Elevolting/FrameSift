@@ -5,7 +5,7 @@ import { button, run } from './common';
 import type { App } from './common';
 
 export async function exportZipSelection(app: App, items: readonly GalleryItem[]): Promise<void> {
-  const result = await exportZip(items, app.project ? await app.output('exports') : null);
+  const result = await exportZip(items, app.project ? await app.output('exports') : null, app.project);
   if (result.kind === 'cancelled') return app.notice('已取消 ZIP 导出', 'info');
   if (result.kind === 'web') {
     return app.notice(app.project ? `已导出 ${items.length} 张图像到 ZIP 导出目录` : '已请求浏览器下载 ZIP', 'ok');

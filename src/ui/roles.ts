@@ -1,7 +1,7 @@
 import { icon } from '../brand/logo';
 import type { Role } from '../core/types';
 import type { App } from './common';
-import { blobImage, button, clearURLs, createDialog, element, query, rolePill, run } from './common';
+import { confirmAction, blobImage, button, clearURLs, createDialog, element, query, rolePill, run } from './common';
 
 const COLORS = ['#8842FD', '#16836B', '#CE6331', '#3379C1', '#C13A72', '#635B3F'];
 
@@ -84,8 +84,8 @@ export function roleLibrary(app: App) {
       const editButton = button(`role-edit-${role.id}`, '编辑', 'btn');
       const remove = button(`role-remove-${role.id}`, '移除', 'btn');
       editButton.onclick = () => edit(role);
-      remove.onclick = () => {
-        if (!window.confirm(`从角色库移除「${role.name}」？已保存的图库图像会保留。`)) return;
+      remove.onclick = async () => {
+        if (!await confirmAction(`从角色库移除「${role.name}」？已保存的图库图像会保留。`)) return;
         run(app, async () => { await app.storage.deleteRole(role.id); await app.refreshRoles(); render(); });
       };
       row.append(editButton, remove);

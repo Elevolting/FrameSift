@@ -53,6 +53,14 @@
 
 ---
 
+## 1.2.0 development build · Live capture and image review
+
+- **Scrub and capture.** Drag the timeline for live previews, then release to resume the previous playback state. Set the scrub refresh limit from 1 to 30 FPS independently of playback speed. Each video starts muted. Remuxed and transcoded previews use the first audio track, encoded as AAC.
+- **Press S during playback** to save the current selection or full frame to Gallery without pausing. Project captures go to `captures/`. Up to five captures can be in flight. The paused save workflow is unchanged.
+- **Review a set.** Send the current Gallery selection to Image Review or open images, ZIPs or a folder. Grouped projects read `review/group/fst`, a tag TXT in the group directory, `import/active/tag` and `review/group/scd`. Drag to crop, click to clear, press A or D to accept or reject and use the arrows to revisit decisions. Reopen the same set to restore local progress.
+- **Export accepted images with E.** Desktop writes images and a tag file to `request/tag/` below 40 approvals or `arch/tag.zip` at 40 and above. Existing results are protected. Web downloads a ZIP. Whole images retain their encoding and crops use PNG. Source files stay in place.
+- **Workspace naming.** A project named Spring produces `Spring_0001.png`, `Spring_0002.png` and matching captions. Folder exports continue the manifest sequence. Project dataset ZIPs have their own counter, and numbering inside each ZIP or review group starts at 0001. Without a workspace, image review uses the tag as its prefix.
+
 ## 1.1.3 · Standalone MCP exports
 
 - `crop_export_zip` takes `video`, `time`, `x`, `y`, `width`, `height`, `label`, `caption` and an absolute `zip_path` in an existing folder. Use source pixels after rotation. It creates only a new ZIP with the PNG, caption, `metadata.jsonl` and `dataset_config.toml`. No project is required. Existing archives are never overwritten. The result includes the absolute `archive` path, `pts` and `rect`.
