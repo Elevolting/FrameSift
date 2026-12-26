@@ -9,7 +9,7 @@ type Tier = '主选' | '导入' | '备选';
 export interface InputImage { path: string; blob: Blob }
 interface Candidate extends InputImage { tag: string; tier: Tier }
 export interface Picture extends Candidate { id: string; animated: boolean }
-export interface Group { name: string; tag: string; images: Picture[]; key: string }
+export interface Group { name: string; tag: string; images: Picture[]; key: string; scope: string }
 export interface Mark { decision: '通过' | '拒绝' | '待审'; crop: Rect | null }
 export type Decisions = Record<string, Mark>;
 
@@ -34,16 +34,18 @@ export function fileInputs(files: readonly File[]): InputImage[] {
   return files.map(blob => ({ path: blob.webkitRelativePath || blob.name, blob }));
 }
 
-async function expand(input: InputImage): Promise<InputImage[]> {
-  if (!/\.zip$/i.test(input.path)) return image.test(input.path) ? [input] : [];
+async function* expand(input: InputImage, signal: AbortSignal): AsyncGenerator<InputImage> {
+  if (!/\.zip$/i.test(input.path)) {
+    if (image.test(input.path)) yield input;
+    return;
+  }
   const archive = await JSZip.loadAsync(input.blob);
-  const images: InputImage[] = [];
-  for (const file of Object.values(archive.files)) {
+  for (const file of Object.values(archive.files).sort((a, b) => sorter.compare(a.name, b.name))) {
+    signal.throwIfAborted();
     if (file.dir || !image.test(file.name) || file.name.startsWith('__MACOSX/')) continue;
     const blob = await file.async('blob');
-    images.push({ path: input.path + '/' + file.name, blob });
+    yield { path: input.path + '/' + file.name, blob };
   }
-  return images;
 }
 
 async function digest(data: ArrayBuffer): Promise<string> {
@@ -57,11 +59,14 @@ function moving(path: string, data: ArrayBuffer): boolean {
   return header.includes('ANIM') || header.includes('acTL') || header.includes('avis');
 }
 
-export async function collect(inputs: readonly InputImage[], label: string): Promise<Group[]> {
+export async function collect(inputs: readonly InputImage[], label: string, signal: AbortSignal,
+  report: (processed: number, total: number, unique: number) => void): Promise<Group[]> {
   const names = new Map<string, string>();
   const queue: Candidate[] = [];
   const paths = inputs.map(file => ({ ...file, parts: file.path.split('/') }));
-  const project = paths.some(({ parts }) => parts[1] === 'review' || parts[1] === 'import' && parts[2] === 'active');
+  const project = paths.some(({ parts }) => parts[1] === 'review' && ['fst', 'scd'].includes(parts[3]!)
+    || parts[1] === 'import' && parts[2] === 'active');
+  const folder = inputs[0]?.blob instanceof File ? inputs[0].blob.webkitRelativePath.split('/')[0] : '';
   const tags = new Map<string, string>();
   if (project) {
     for (const { parts, blob } of paths) {
@@ -74,6 +79,8 @@ export async function collect(inputs: readonly InputImage[], label: string): Pro
     }
   }
   for (const { parts, path, blob } of paths) {
+    if (parts.includes('.framesift') || parts.includes('.web-review') || parts.includes('__MACOSX')) continue;
+    if (!image.test(path) && !/\.zip$/i.test(path)) continue;
     let tier: Tier = '导入';
     let tag = label;
     if (project) {
@@ -86,22 +93,39 @@ export async function collect(inputs: readonly InputImage[], label: string): Pro
         tag = checkTag(parts[3]!);
       } else continue;
     }
-    for (const entry of await expand({ path, blob })) queue.push({ ...entry, tag, tier });
+    queue.push({ path, blob, tag, tier });
   }
   if (!queue.length) throw new Error('未找到可审图片。请选择图片、ZIP 或含 review / import/active 的项目根目录。');
   queue.sort((a, b) => order[a.tier] - order[b.tier] || sorter.compare(a.path, b.path));
   const sets = new Map<string, Map<string, Picture>>();
-  for (const entry of queue) {
-    const data = await entry.blob.arrayBuffer();
-    const id = await digest(data);
-    const set = sets.get(entry.tag) ?? new Map<string, Picture>();
-    if (!set.has(id)) set.set(id, { ...entry, id, animated: moving(entry.path, data) });
-    sets.set(entry.tag, set);
+  let unique = 0;
+  let lastUpdate = 0;
+  for (const [i, input] of queue.entries()) {
+    signal.throwIfAborted();
+    const { tier, tag } = input;
+    const set = sets.get(tag) ?? new Map<string, Picture>();
+    for await (const entry of expand(input, signal)) {
+      signal.throwIfAborted();
+      const data = await entry.blob.arrayBuffer();
+      const id = await digest(data);
+      if (!set.has(id)) {
+        set.set(id, { ...entry, id, tag, tier, animated: moving(entry.path, data) });
+        unique++;
+      }
+      if (performance.now() - lastUpdate > 100) {
+        report(i + 1, queue.length, unique);
+        lastUpdate = performance.now();
+      }
+    }
+    if (set.size) sets.set(tag, set);
   }
+  signal.throwIfAborted();
+  if (!unique) throw new Error('所选文件或压缩包中没有支持的图片');
   const groups: Group[] = [];
   for (const [tag, set] of sets) {
     const key = await digest(new TextEncoder().encode(JSON.stringify([tag, ...Array.from(set.keys()).sort()])).buffer);
-    groups.push({ name: names.get(tag) ?? tag, tag, key, images: [...set.values()] });
+    const scope = JSON.stringify([label, folder, tag]);
+    groups.push({ name: names.get(tag) ?? tag, tag, key, scope, images: [...set.values()] });
   }
   return groups;
 }

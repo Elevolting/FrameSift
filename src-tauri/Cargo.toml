@@ -1,6 +1,6 @@
 [package]
 name = "framesift"
-version = "1.2.0-dev-202612261130"
+version = "1.2.0"
 edition = "2021"
 license-file = "../LICENSE"
 

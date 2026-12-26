@@ -1,3 +1,4 @@
+import { timelinePreview } from './timeline-preview';
 import { adjust, handles } from '../core/manual-crop';
 import type { Gesture } from '../core/manual-crop';
 import { icon } from '../brand/logo';
@@ -51,7 +52,13 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
           <div id="player-hud" class="player-hud" hidden></div>
         </div>
         <div class="transport">
-          <input type="range" id="video-seek" aria-label="视频进度" min="0" max="1" step="any" value="0" disabled>
+          <div class="timeline">
+            <input type="range" id="video-seek" aria-label="视频进度" min="0" max="1" step="any" value="0" disabled>
+            <div id="timeline-preview" aria-hidden="true" hidden>
+              <video muted playsinline disablepictureinpicture preload="metadata"></video>
+              <span class="mono"></span>
+            </div>
+          </div>
           <div class="transport-row wrap">
             <div class="row">
               <button type="button" class="btn icon-button" id="frame-previous" aria-label="上一帧">${icon('previous')}</button>
@@ -138,6 +145,7 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
   const drawer = query(root, '#crop-drawer');
   const toggle = query<HTMLButtonElement>(root, '#drawer-toggle');
   const decoder = createDecoder(video);
+  const dismissPreview = timelinePreview(query(root, '#timeline-preview'), slider, video);
   const shot = query<HTMLButtonElement>(root, '#live-shot');
   const feedback = query(root, '#shot-feedback');
   const audio = query<HTMLButtonElement>(root, '#toggle-audio');
@@ -267,7 +275,14 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
     list.replaceChildren();
     hud.hidden = !crop;
     if (crop) hud.textContent = `${crop.width} × ${crop.height} px`;
-    if (source && !video.paused) hud.hidden = true;
+    if (source && !video.paused) {
+      hud.hidden = true;
+      if (crop) {
+        const outline = boxView(crop, undefined, false, -2, source);
+        outline.classList.add('live-crop');
+        surface.append(outline);
+      }
+    }
     if (source && video.paused) {
       const size = source;
       for (const [i, match] of matches.entries()) {
@@ -342,6 +357,7 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
 
   async function load(input: VideoInput, time: number | null): Promise<void> {
     if (seeking || scan || writing || shots) throw new Error('请等待当前帧操作结束');
+    dismissPreview();
     video.muted = true;
     feedback.hidden = true;
     const previousJobId = prepareJobId;
@@ -483,11 +499,11 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
     choose.disabled = true;
     feedback.hidden = false;
     feedback.textContent = clock(time) + ' · 正在保存 ' + shots + ' 张';
-    const saved = Promise.all([saves, item]).then(async ([, capture]) => {
+    const previousSave = saves;
+    const saved = Promise.all([previousSave, item]).then(async ([, capture]) => {
       await app.saveGallery([capture], 'captures');
       feedback.textContent = clock(time) + ' · ' + rect.width + ' × ' + rect.height + (app.project ? ' · 已保存到 captures/' : ' · 已保存到图库');
     });
-    const previousSave = saves;
     saves = saved.catch(async (error: Error) => {
       feedback.textContent = clock(time) + ' · 截图失败';
       app.notice(String(error), 'error');
@@ -719,5 +735,5 @@ export function workbench(root: HTMLElement, app: App, onSource: (selected: Sele
   }
 
   view();
-  return { busy: () => shots > 0 || writing || seeking || !!scan || !!prepareJobId, load, shortcut, refresh: view, chooseSource, pause: () => { resume = false; if (scrubbing) finishDrag(); video.pause(); }, activeSource: () => source };
+  return { busy: () => shots > 0 || writing || seeking || !!scan || !!prepareJobId, load, shortcut, refresh: view, chooseSource, pause: () => { dismissPreview(); resume = false; if (scrubbing) finishDrag(); video.pause(); }, activeSource: () => source };
 }

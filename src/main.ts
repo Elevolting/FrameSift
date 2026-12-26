@@ -127,7 +127,11 @@ async function start(root: HTMLElement): Promise<void> {
     },
     async saveGallery(list, folder) {
       await storage.writeGallery(list, folder);
-      await app.refreshGallery();
+      // A capture has a new ID. Avoid re-reading every stored blob after each shot.
+      if (folder === 'captures') {
+        state.gallery = [...state.gallery, ...list];
+        images.refresh();
+      } else await app.refreshGallery();
     },
     async refreshGallery() {
       state.gallery = await storage.getGallery();
@@ -158,12 +162,13 @@ async function start(root: HTMLElement): Promise<void> {
   query<HTMLButtonElement>(root, '#brand').onclick = () => go('workbench');
 
   window.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
+    const undo = current === 'review' && event.ctrlKey && event.code === 'KeyZ';
+    if (event.defaultPrevented || event.isComposing || (event.ctrlKey && !undo) || event.altKey || event.metaKey || event.shiftKey
       || (current !== 'workbench' && current !== 'extract' && current !== 'review') || document.querySelector('dialog[open]')) return;
     const target = event.target;
     if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input,textarea,select,[role="textbox"]'))) return;
     if (current === 'review') {
-      if (!event.repeat && review.shortcut(event.code)) event.preventDefault();
+      if (!event.repeat && review.shortcut(undo ? 'Undo' : event.code)) event.preventDefault();
       return;
     }
     const dispatch = current === 'workbench' ? bench.shortcut : batch.shortcut;

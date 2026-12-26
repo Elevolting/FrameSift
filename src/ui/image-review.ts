@@ -28,7 +28,8 @@ export function imageReview(root: HTMLElement, app: App) {
           </div>
         </div>
         <footer class="panel-foot wrap">
-          <div class="row"><button class="btn" id="proof-prev">← 上一张</button><button class="btn" id="proof-next">下一张 →</button></div>
+          <div class="row"><button class="btn" id="proof-prev">← 上一张</button><button class="btn" id="proof-next">下一张 →</button>
+            <button class="btn" id="proof-undo" title="撤销上一次判定或选框 (Ctrl+Z)">撤销</button></div>
           <div class="row"><button class="btn plum" id="proof-accept">A　通过</button><button class="btn" id="proof-reject">D　拒绝</button></div>
         </footer>
       </section>
@@ -39,6 +40,7 @@ export function imageReview(root: HTMLElement, app: App) {
             <button class="btn flex" id="proof-open">图片 / ZIP</button>
             <button class="btn flex" id="proof-folder">打开文件夹</button>
           </div>
+          <button id="proof-cancel" class="btn" hidden>取消导入</button>
           <input type="file" id="proof-files" multiple accept=".jpg,.jpeg,.png,.webp,.gif,.bmp,.avif,.zip" hidden>
           <input type="file" id="proof-directory" webkitdirectory multiple hidden>
           <label class="field">分组<select id="proof-group"></select></label>
@@ -80,6 +82,9 @@ export function imageReview(root: HTMLElement, app: App) {
   let revisit = false;
   let busy = false;
   let ready = false;
+  let broken = false;
+  let loading: AbortController | null = null;
+  const undo: { item: Picture; before: Mark | null }[] = [];
   let url: string | null = null;
   let drag: { id: number; start: Point } | null = null;
 
@@ -114,7 +119,7 @@ export function imageReview(root: HTMLElement, app: App) {
       ? [item.tier, mark?.decision ?? '待审', item.path.split('/').at(-1)].join('  ·  ') : '等待导入';
     const result = !desktop ? tag.value + '.zip' : yes < target ? 'request/' + tag.value + '/' : 'arch/' + tag.value + '.zip';
     query(root, '#proof-path').textContent = result + ' · ' + (projectName(app.project) ?? tag.value) + '_0001…';
-    info.textContent = !item ? '按组去重，原始文件保留在原处。' :
+    info.textContent = broken ? '这张图片无法解码，可拒绝或切换下一张。' : !item ? '按组去重，原始文件保留在原处。' :
       !next ? '本组已审完，可回看改判或导出。' :
       next.tier === '备选' && yes >= target ? '已达 40 张，可直接导出或继续审备选。' :
       item.animated ? '动图整张保留。' : ready ? img.naturalWidth + ' × ' + img.naturalHeight + ' px · ' +
@@ -122,7 +127,9 @@ export function imageReview(root: HTMLElement, app: App) {
     groups.disabled = busy || !sets.length;
     tag.disabled = busy;
     for (const name of ['open', 'folder']) control(name).disabled = busy;
-    for (const name of ['accept', 'reject']) control(name).disabled = busy || !item || (name === 'accept' && !ready);
+    control('accept').disabled = busy || !ready;
+    control('reject').disabled = busy || !(ready || broken);
+    control('undo').disabled = busy || !undo.length;
     control('clear').disabled = busy || !mark?.crop;
     control('reset').disabled = busy || !Object.keys(marks).length;
     control('prev').disabled = busy || index === 0;
@@ -138,6 +145,7 @@ export function imageReview(root: HTMLElement, app: App) {
     index = i;
     drag = null;
     ready = false;
+    broken = false;
     frame.hidden = true;
     const item = current();
     if (url) URL.revokeObjectURL(url);
@@ -154,7 +162,8 @@ export function imageReview(root: HTMLElement, app: App) {
       render();
     };
     img.onerror = () => {
-      info.textContent = '图片解码失败，可拒绝或切换下一张。';
+      broken = true;
+      render();
       app.notice('无法解码图片：' + item.path, 'error');
     };
     img.src = url;
@@ -168,10 +177,11 @@ export function imageReview(root: HTMLElement, app: App) {
   }
 
   async function switchGroup(next: Group): Promise<void> {
-    const saved = await app.storage.imageReview(next.key);
+    const saved = await app.storage.imageReview(next);
     group = next;
-    marks = saved ?? {};
-    tag.value = group.tag;
+    marks = saved.marks;
+    tag.value = saved.label;
+    undo.length = 0;
     home();
   }
 
@@ -186,10 +196,25 @@ export function imageReview(root: HTMLElement, app: App) {
   function load(inputs: InputImage[], label: string): Promise<void> {
     return perform(async () => {
       info.textContent = '正在读取图片并去重…';
-      const collected = await collect(inputs, label);
-      await switchGroup(collected[0]!);
-      sets = collected;
-      groups.replaceChildren(...sets.map((g, i) => new Option(g.name + ' · ' + g.images.length + ' 张', String(i))));
+      const controller = new AbortController();
+      loading = controller;
+      control('cancel').hidden = false;
+      try {
+        const collected = await collect(inputs, label, controller.signal, (i, total, unique) => {
+          info.textContent = '正在读取 ' + i + ' / ' + total + ' 个文件 · 去重后 ' + unique + ' 张';
+        });
+        controller.signal.throwIfAborted();
+        control('cancel').hidden = true;
+        await switchGroup(collected[0]!);
+        sets = collected;
+        groups.replaceChildren(...sets.map((g, i) => new Option(g.name + ' · ' + g.images.length + ' 张', String(i))));
+      } catch (error) {
+        if (error !== controller.signal.reason) throw error;
+        app.notice('已取消导入，原队列保留。', 'info');
+      } finally {
+        loading = null;
+        control('cancel').hidden = true;
+      }
     });
   }
 
@@ -209,21 +234,46 @@ export function imageReview(root: HTMLElement, app: App) {
       if (selected.length) run(app, () => load(fileInputs(selected), 'my_set'));
     };
   }
+  control('cancel').onclick = () => loading?.abort();
   tag.oninput = render;
+  tag.onchange = () => {
+    const active = group;
+    if (active) run(app, async () => { await app.storage.saveReviewLabel(active, tag.value.trim()); });
+  };
 
-  async function persist(active: Group, updated: Decisions): Promise<void> {
-    await app.storage.setImageReview(active.key, updated);
-    marks = updated;
+  async function remember(active: Group, item: Picture, mark: Mark): Promise<void> {
+    const before = marks[item.id] ?? null;
+    await app.storage.saveMark(active.scope, item.id, mark, tag.value.trim() || active.tag);
+    undo.push({ item, before });
+    if (undo.length > 30) undo.shift();
+    marks = { ...marks, [item.id]: mark };
   }
+
+  control('undo').onclick = () => run(app, () => perform(async () => {
+    const last = undo.at(-1);
+    const active = group;
+    if (!active || !last) return;
+    const { item, before } = last;
+    await app.storage.saveMark(active.scope, item.id, before, tag.value.trim() || active.tag);
+    if (before) marks = { ...marks, [item.id]: before };
+    else {
+      const updated = { ...marks };
+      delete updated[item.id];
+      marks = updated;
+    }
+    undo.pop();
+    if (!list.includes(item)) { list = active.images; revisit = false; }
+    show(list.indexOf(item));
+  }));
 
   function decide(decision: '通过' | '拒绝'): void {
     const item = current();
     const active = group;
     if (!item || busy || !active || drag || !ready && decision === '通过') return;
     run(app, () => perform(async () => {
-      const updated = { ...marks, [item.id]: { decision, crop: marks[item.id]?.crop ?? null } };
-      await persist(active, updated);
-      const next = revisit ? index + 1 : list.findIndex((p, i) => i > index && pending(p));
+      await remember(active, item, { decision, crop: marks[item.id]?.crop ?? null });
+      let next = revisit ? index + 1 : list.findIndex((p, i) => i > index && pending(p));
+      if (!revisit && next < 0) next = list.findIndex(pending);
       if (next < 0 || next >= list.length) return;
       if (!revisit && item.tier !== '备选' && list[next]!.tier === '备选' && approved().length >= target) return;
       show(next);
@@ -235,7 +285,7 @@ export function imageReview(root: HTMLElement, app: App) {
     const active = group;
     if (!item || !active || busy) return;
     const mark: Mark = { decision: marks[item.id]?.decision ?? '待审', crop };
-    run(app, () => perform(() => persist(active, { ...marks, [item.id]: mark })));
+    run(app, () => perform(() => remember(active, item, mark)));
   }
   function point(event: PointerEvent): Point {
     const rect = frame.getBoundingClientRect();
@@ -269,7 +319,10 @@ export function imageReview(root: HTMLElement, app: App) {
   control('reset').onclick = () => run(app, () => perform(async () => {
     const active = group;
     if (!active || !await confirmAction('清除「' + active.name + '」的全部判定和裁剪框？原图及已导出文件会保留。')) return;
-    await persist(active, {});
+    await app.storage.resetReview(active);
+    marks = {};
+    tag.value = active.tag;
+    undo.length = 0;
     home();
   }));
   control('again').onclick = () => { revisit = true; list = failed(); show(0); };
@@ -286,7 +339,7 @@ export function imageReview(root: HTMLElement, app: App) {
   }));
 
   function shortcut(code: string): boolean {
-    const names: Record<string, string> = { KeyA: 'accept', KeyD: 'reject', KeyE: 'export',
+    const names: Record<string, string> = { Undo: 'undo', KeyA: 'accept', KeyD: 'reject', KeyE: 'export',
       ArrowLeft: 'prev', ArrowRight: 'next', Numpad4: 'prev', Numpad6: 'next' };
     const name = names[code];
     if (!name) return false;

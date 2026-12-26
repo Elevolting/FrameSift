@@ -74,6 +74,16 @@
 }
 .prepare-status progress { display: block; width: 100%; height: 7px; accent-color: var(--plum); }
 .transport { display: grid; gap: 8px; padding: 9px 16px 11px; }
+.timeline { position: relative; display: grid; }
+#timeline-preview {
+  position: absolute; z-index: 5; bottom: calc(100% + 5px); width: 176px;
+  border: 2px solid white; border-radius: 7px; overflow: hidden;
+  background: #141316; color: white; text-align: center; pointer-events: none;
+  box-shadow: 0 4px 16px #15102044;
+}
+#timeline-preview video { display: block; width: 100%; height: 98px; object-fit: contain; }
+#timeline-preview span { display: block; padding: 3px; }
+#crop-surface .live-crop { border: 1px dashed #fff; outline: 1px solid #1117; box-shadow: none; background: none; pointer-events: none; }
 .transport-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 @media (max-height: 760px) and (min-width: 821px) {
   #page-workbench .page-heading, #page-review .page-heading { padding-block: 12px; align-items: center; }

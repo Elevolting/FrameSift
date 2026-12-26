@@ -122,6 +122,7 @@ enum Split {
 struct ManifestRow<'a> {
     #[serde(borrow)]
     file_name: Cow<'a, str>,
+    time: Option<f64>,
     role: String,
     role_id: Option<String>,
     split: Option<Split>,
@@ -251,8 +252,12 @@ fn record_row(mut dataset: Dataset, row: ManifestRow<'_>) -> Dataset {
     if let Some((prefix, n)) = Path::new(row.file_name.as_ref())
         .file_stem().and_then(|s| s.to_str()).and_then(sequence)
     {
-        let last = dataset.sequences.entry(prefix).or_default();
-        *last = (*last).max(n);
+        // Older datasets use the source timestamp in microseconds as their suffix.
+        let timestamp = n >= 100_000_000 && row.time.is_some_and(|t| (t * 1_000_000.0 - n as f64).abs() <= 0.5);
+        if !timestamp {
+            let last = dataset.sequences.entry(prefix).or_default();
+            *last = (*last).max(n);
+        }
     }
     let role = role_key(&row.role_id, &row.role);
     let folder = row
@@ -447,14 +452,12 @@ fn write_pair(
             directory.display(),
         )));
     }
+    // Reserve both files with create_new instead of rescanning the entire directory for each pair.
+    let mut numbered = numbering.map(|(prefix, first)| (first..).map(move |n| format!("{prefix}_{n:04}")));
     loop {
-        let occupied = names(&directory)?;
-        let name = match numbering {
-            None => allocate(&frame.stem, &occupied),
-            Some((prefix, first)) => (first..)
-                .map(|n| format!("{prefix}_{n:04}"))
-                .find(|stem| !["png", "txt"].iter().any(|ext| occupied.contains(&format!("{stem}.{ext}").to_lowercase())))
-                .ok_or_else(|| ExportError::Invalid("导出序号已用尽".into()))?,
+        let name = match &mut numbered {
+            None => allocate(&frame.stem, &names(&directory)?),
+            Some(next) => next.next().ok_or_else(|| ExportError::Invalid("导出序号已用尽".into()))?,
         };
         let png_name = format!("{name}.png");
         let txt_name = format!("{name}.txt");
@@ -621,6 +624,7 @@ fn export(destination: Destination, png: &[u8]) -> Result<FramePair, ExportError
             dataset,
             ManifestRow {
                 file_name: Cow::Borrowed(&entry.file_name),
+                time: Some(metadata.time),
                 role: metadata.role.clone(),
                 role_id: metadata.role_id.clone(),
                 split: None,
@@ -931,11 +935,25 @@ mod tests {
     }
 
     #[test]
+    fn legacy_timestamps_do_not_advance_project_numbers() {
+        let root = tempfile::tempdir().unwrap();
+        let mut metadata = manifest_metadata();
+        metadata.time = 127.25;
+        let mut legacy = destination(root.path(), Some(metadata));
+        legacy.frame.stem = "来源_127250000".into();
+        export(legacy, TEST_PNG).unwrap();
+        let mut request = destination(root.path(), Some(manifest_metadata()));
+        request.prefix = Some("来源".into());
+        let pair = export(request, TEST_PNG).unwrap();
+        assert!(pair.png_path.ends_with("来源_0001.png"));
+    }
+
+    #[test]
     fn project_exports_number_pairs_and_archives_without_clobbering() {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(sequence("春日_测试_001000000"), None);
         assert_eq!(sequence("春日_测试_10000"), Some(("春日_测试".into(), 10000)));
-        for n in [1, 3, 4] {
+        for n in [1, 3, 5] {
             let mut request = destination(root.path(), Some(manifest_metadata()));
             request.prefix = Some("春日_测试".into());
             let pair = export(request, TEST_PNG).unwrap();
@@ -943,6 +961,11 @@ mod tests {
             assert!(pair.txt_path.ends_with(format!("春日_测试_{n:04}.txt")));
             if n == 1 {
                 fs::write(pair.txt_path.with_file_name("春日_测试_0002.txt"), "keep").unwrap();
+                fs::write(pair.png_path.with_file_name("春日_测试_0004.png"), "keep").unwrap();
+            }
+            if n == 5 {
+                assert!(!pair.txt_path.with_file_name("春日_测试_0004.txt").exists());
+                assert_eq!(fs::read(pair.png_path.with_file_name("春日_测试_0004.png")).unwrap(), b"keep");
             }
         }
         for n in 1..=2 {

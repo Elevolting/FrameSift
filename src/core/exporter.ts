@@ -19,7 +19,7 @@ export function normalizeCaption(trigger: string, caption: string): string {
 type ManifestMetadata = Omit<ExportManifestEntry, 'file_name' | 'caption_file' | 'caption'>;
 type Split = 'train' | 'val';
 type SerializedManifestEntry = ExportManifestEntry & { split?: Split };
-type DatasetEntry = Pick<SerializedManifestEntry, 'file_name' | 'role' | 'role_id' | 'split'>;
+type DatasetEntry = Pick<SerializedManifestEntry, 'file_name' | 'role' | 'role_id' | 'split'> & { time?: number };
 
 function manifestMetadata(item: GalleryItem): ManifestMetadata {
   const provenance = item.provenance;
@@ -335,7 +335,7 @@ async function readManifest(root: Directory): Promise<DatasetEntry[]> {
     if (typeof file_name !== 'string' || typeof role !== 'string' || (role_id !== null && typeof role_id !== 'string') ||
         (split !== undefined && split !== 'train' && split !== 'val') ||
         file_name.split('/').some(part => !part || /[<>:"\\|?*\u0000-\u001f]|[. ]$/.test(part))) throw invalid();
-    const entry = { file_name, role, role_id };
+    const entry = { file_name, role, role_id, ...(typeof value.time === 'number' ? { time: value.time } : {}) };
     return [split === undefined ? entry : { ...entry, split }];
   });
 }
@@ -352,7 +352,9 @@ export async function exportDirectory(root: Directory, items: readonly GalleryIt
   if (!items.length) return;
   const write = async (): Promise<void> => {
     const entries = await readManifest(root);
-    let sequence = prefix ? lastNumber(prefix, entries.map(entry => entry.file_name)) : 0;
+    const numberedFiles = entries.filter(entry => entry.time === undefined || entry.time < 100
+      || !entry.file_name.endsWith('_' + Math.round(entry.time * 1_000_000) + '.png'));
+    let sequence = prefix ? lastNumber(prefix, numberedFiles.map(entry => entry.file_name)) : 0;
     const existingConfig = await existingExportFile(root, DATASET_CONFIG_NAME);
     if (existingConfig) {
       const text = await (await existingConfig.getFile()).text();

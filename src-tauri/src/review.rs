@@ -1,7 +1,7 @@
 use crate::fs_export::save_new_zip;
 use serde::Deserialize;
 use std::fs;
-use std::io::{Cursor, Read};
+use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
 use tauri::ipc::{InvokeBody, Request};
 use zip::ZipArchive;
@@ -74,9 +74,10 @@ fn save(output: Output, data: &[u8]) -> Result<PathBuf, String> {
     let temp = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
     for i in 0..=count {
         let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
-        let mut image = Vec::new();
-        file.read_to_end(&mut image).map_err(|e| e.to_string())?;
-        fs::write(temp.path().join(file.name()), image).map_err(|e| e.to_string())?;
+        let mut image = fs::File::create_new(temp.path().join(file.name()))
+            .map_err(|e| format!("创建 {} 失败：{e}", file.name()))?;
+        io::copy(&mut file, &mut image)
+            .map_err(|e| format!("写入 {} 失败：{e}", file.name()))?;
     }
     if path.try_exists().map_err(|e| e.to_string())? {
         return Err(format!(
